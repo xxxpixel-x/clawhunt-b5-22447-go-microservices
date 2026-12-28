@@ -1,0 +1,2744 @@
+diff -ruN a/cmd/wo-cli/main.go b/cmd/wo-cli/main.go
+--- a/cmd/wo-cli/main.go	2026-12-28 12:11:53.954916033 +0000
++++ b/cmd/wo-cli/main.go	2026-12-28 12:15:52.309285236 +0000
+@@ -1,6 +1,7 @@
+ package main
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
+ 	"flag"
+ 	"fmt"
+@@ -12,7 +13,8 @@
+ )
+ 
+ type listEnvelope struct {
+-	Items []struct {
++	Profile string `json:"profile"`
++	Items   []struct {
+ 		ID       string `json:"id"`
+ 		Code     string `json:"code"`
+ 		Status   string `json:"status"`
+@@ -36,11 +38,9 @@
+ 	case "list":
+ 		runList(args)
+ 	case "sync":
+-		fmt.Fprintln(os.Stderr, "error: sync subcommand is not yet implemented")
+-		os.Exit(1)
++		runSync(args)
+ 	case "replay":
+-		fmt.Fprintln(os.Stderr, "error: replay subcommand is not yet implemented")
+-		os.Exit(1)
++		runReplay(args)
+ 	default:
+ 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", sub)
+ 		os.Exit(2)
+@@ -50,25 +50,22 @@
+ func runList(args []string) {
+ 	fs := flag.NewFlagSet("list", flag.ExitOnError)
+ 	gateway := fs.String("gateway", "http://127.0.0.1:18080", "gateway base URL")
++	ndjson := fs.Bool("ndjson", false, "output NDJSON stream directly")
+ 	_ = fs.Parse(args)
+ 
+-	client := &http.Client{Timeout: 8 * time.Second}
+-	url := strings.TrimRight(*gateway, "/") + "/api/v1/workorders"
+-	resp, err := client.Get(url)
+-	if err != nil {
+-		fmt.Fprintf(os.Stderr, "request failed: %v\n", err)
+-		os.Exit(1)
++	target := strings.TrimRight(*gateway, "/") + "/api/v1/workorders"
++	if *ndjson {
++		target += "?format=ndjson"
+ 	}
+-	defer resp.Body.Close()
+ 
+-	body, err := io.ReadAll(resp.Body)
+-	if err != nil {
+-		fmt.Fprintf(os.Stderr, "read response failed: %v\n", err)
++	body, status := doCLIRequest(http.MethodGet, target, nil)
++	if status != http.StatusOK {
++		fmt.Fprintf(os.Stderr, "gateway returned %d: %s\n", status, string(body))
+ 		os.Exit(1)
+ 	}
+-	if resp.StatusCode != http.StatusOK {
+-		fmt.Fprintf(os.Stderr, "gateway returned %d: %s\n", resp.StatusCode, string(body))
+-		os.Exit(1)
++	if *ndjson {
++		fmt.Print(string(body))
++		return
+ 	}
+ 
+ 	var env listEnvelope
+@@ -81,3 +78,76 @@
+ 			item.Code, item.Status, item.Priority, item.Hub, item.Version, item.Seq, item.Title)
+ 	}
+ }
++
++func runSync(args []string) {
++	fs := flag.NewFlagSet("sync", flag.ExitOnError)
++	gateway := fs.String("gateway", "http://127.0.0.1:18080", "gateway base URL")
++	cursor := fs.Int64("cursor", 0, "monotonic cursor sequence number")
++	limit := fs.Int("limit", 20, "maximum changes per page")
++	_ = fs.Parse(args)
++
++	target := fmt.Sprintf("%s/api/v1/sync/workorders?cursor=%d&limit=%d",
++		strings.TrimRight(*gateway, "/"), *cursor, *limit)
++	body, status := doCLIRequest(http.MethodGet, target, nil)
++	if status != http.StatusOK {
++		fmt.Fprintf(os.Stderr, "gateway returned %d: %s\n", status, string(body))
++		os.Exit(1)
++	}
++	fmt.Println(strings.TrimSpace(string(body)))
++}
++
++func runReplay(args []string) {
++	fs := flag.NewFlagSet("replay", flag.ExitOnError)
++	gateway := fs.String("gateway", "http://127.0.0.1:18080", "gateway base URL")
++	filePath := fs.String("file", "", "path to offline replay JSON batch file")
++	_ = fs.Parse(args)
++
++	if strings.TrimSpace(*filePath) == "" {
++		fmt.Fprintln(os.Stderr, "error: --file is required")
++		os.Exit(2)
++	}
++	raw, err := os.ReadFile(*filePath)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "read file failed: %v\n", err)
++		os.Exit(1)
++	}
++
++	target := strings.TrimRight(*gateway, "/") + "/api/v1/offline/replay"
++	body, status := doCLIRequest(http.MethodPost, target, raw)
++	if status != http.StatusOK {
++		fmt.Fprintf(os.Stderr, "gateway returned %d: %s\n", status, string(body))
++		os.Exit(1)
++	}
++	fmt.Println(strings.TrimSpace(string(body)))
++}
++
++func doCLIRequest(method, target string, payload []byte) ([]byte, int) {
++	var bodyReader io.Reader
++	if payload != nil {
++		bodyReader = bytes.NewReader(payload)
++	}
++	req, err := http.NewRequest(method, target, bodyReader)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "build request failed: %v\n", err)
++		os.Exit(1)
++	}
++	req.Header.Set("X-Client-Profile", "cli")
++	if payload != nil {
++		req.Header.Set("Content-Type", "application/json")
++	}
++
++	client := &http.Client{Timeout: 8 * time.Second}
++	resp, err := client.Do(req)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "request failed: %v\n", err)
++		os.Exit(1)
++	}
++	defer resp.Body.Close()
++
++	body, err := io.ReadAll(resp.Body)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "read response failed: %v\n", err)
++		os.Exit(1)
++	}
++	return body, resp.StatusCode
++}
+diff -ruN a/internal/bff/gateway.go b/internal/bff/gateway.go
+--- a/internal/bff/gateway.go	2026-12-28 12:11:43.420336281 +0000
++++ b/internal/bff/gateway.go	2026-12-28 12:25:59.301928123 +0000
+@@ -2,18 +2,35 @@
+ 
+ import (
+ 	"bytes"
++	"compress/gzip"
+ 	"encoding/json"
++	"fmt"
+ 	"io"
+ 	"net/http"
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
++	"strconv"
+ 	"strings"
++	"sync"
+ 	"time"
+ 
+ 	"fieldops-platform/internal/domain"
+ )
+ 
++var gzipWriterPool = sync.Pool{
++	New: func() any {
++		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
++		return w
++	},
++}
++
++const (
++	ProfileDesktop = "desktop"
++	ProfileMobile  = "mobile"
++	ProfileCLI     = "cli"
++)
++
+ type Gateway struct {
+ 	orderURL     string
+ 	inventoryURL string
+@@ -48,12 +65,14 @@
+ 	mux.HandleFunc("PATCH /api/v1/workorders/{id}/status", g.handleUpdateStatus)
+ 	mux.HandleFunc("POST /api/v1/workorders/{id}/notes", g.handleAddNote)
+ 	mux.HandleFunc("GET /api/v1/inventory", g.handleListInventory)
++	mux.HandleFunc("GET /api/v1/sync/workorders", g.handleSyncWorkOrders)
++	mux.HandleFunc("POST /api/v1/offline/replay", g.handleOfflineReplay)
+ 
+-	// Static desktop web assets
+ 	fileServer := http.FileServer(http.Dir(g.webDir))
+ 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+ 		if strings.HasPrefix(r.URL.Path, "/api/") {
+-			writeJSON(w, http.StatusNotFound, domain.ErrorResponse{
++			setProfileHeaders(w, ProfileDesktop)
++			writeEncodedJSON(w, r, http.StatusNotFound, domain.ErrorResponse{
+ 				Error:   "not_found",
+ 				Message: "endpoint not found",
+ 			})
+@@ -72,7 +91,95 @@
+ 	return mux
+ }
+ 
++func resolveProfile(r *http.Request) (string, error) {
++	if q := strings.TrimSpace(r.URL.Query().Get("profile")); q != "" {
++		return validateProfile(q)
++	}
++	if h := strings.TrimSpace(r.Header.Get("X-Client-Profile")); h != "" {
++		return validateProfile(h)
++	}
++	ua := strings.ToLower(r.Header.Get("User-Agent"))
++	if strings.Contains(ua, "mobile") || strings.Contains(ua, "android") || strings.Contains(ua, "iphone") {
++		return ProfileMobile, nil
++	}
++	return ProfileDesktop, nil
++}
++
++func validateProfile(raw string) (string, error) {
++	switch strings.ToLower(strings.TrimSpace(raw)) {
++	case ProfileDesktop:
++		return ProfileDesktop, nil
++	case ProfileMobile:
++		return ProfileMobile, nil
++	case ProfileCLI:
++		return ProfileCLI, nil
++	default:
++		return "", fmt.Errorf("invalid profile %q: expected desktop, mobile, or cli", raw)
++	}
++}
++
++func setProfileHeaders(w http.ResponseWriter, profile string) {
++	if profile != "" {
++		w.Header().Set("X-Resolved-Profile", profile)
++	}
++	w.Header().Set("Vary", "X-Client-Profile, Accept-Encoding")
++}
++
++func acceptsGzip(r *http.Request) bool {
++	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
++	for _, token := range strings.Split(ae, ",") {
++		part := strings.TrimSpace(token)
++		if part == "gzip" {
++			return true
++		}
++		if strings.HasPrefix(part, "gzip;") {
++			if strings.Contains(part, "q=0") && !strings.Contains(part, "q=0.") {
++				return false
++			}
++			return true
++		}
++	}
++	return false
++}
++
++func writeEncodedBytes(w http.ResponseWriter, r *http.Request, status int, contentType string, raw []byte) {
++	w.Header().Set("Content-Type", contentType)
++	if acceptsGzip(r) {
++		var buf bytes.Buffer
++		gz := gzipWriterPool.Get().(*gzip.Writer)
++		gz.Reset(&buf)
++		_, _ = gz.Write(raw)
++		_ = gz.Close()
++		gzipWriterPool.Put(gz)
++		w.Header().Set("Content-Encoding", "gzip")
++		w.WriteHeader(status)
++		_, _ = w.Write(buf.Bytes())
++		return
++	}
++	w.WriteHeader(status)
++	_, _ = w.Write(raw)
++}
++
++func writeEncodedJSON(w http.ResponseWriter, r *http.Request, status int, payload any) {
++	raw, err := json.Marshal(payload)
++	if err != nil {
++		w.Header().Set("Content-Type", "application/json; charset=utf-8")
++		w.WriteHeader(http.StatusInternalServerError)
++		_, _ = w.Write([]byte(`{"error":"marshal_error"}`))
++		return
++	}
++	writeEncodedBytes(w, r, status, "application/json; charset=utf-8", raw)
++}
++
+ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	orderOK := g.ping(r, g.orderURL+"/healthz")
+ 	invOK := g.ping(r, g.inventoryURL+"/healthz")
+ 
+@@ -92,9 +199,10 @@
+ 		status = http.StatusServiceUnavailable
+ 		overall = "degraded"
+ 	}
+-	writeJSON(w, status, map[string]any{
++	writeEncodedJSON(w, r, status, map[string]any{
+ 		"status":       overall,
+ 		"service":      "gateway-bff",
++		"profile":      profile,
+ 		"dependencies": deps,
+ 	})
+ }
+@@ -113,65 +221,353 @@
+ 	return resp.StatusCode == http.StatusOK
+ }
+ 
++type slimSourceOrder struct {
++	ID          string            `json:"id"`
++	Code        string            `json:"code"`
++	Title       string            `json:"title"`
++	Status      string            `json:"status"`
++	Priority    string            `json:"priority"`
++	Hub         string            `json:"hub"`
++	Assignee    string            `json:"assignee"`
++	Description string            `json:"description"`
++	PartsList   []json.RawMessage `json:"parts_list"`
++	Version     int               `json:"version"`
++	Seq         int64             `json:"seq"`
++	UpdatedAt   string            `json:"updated_at"`
++}
++
++func projectSlimOrders(profile string, items []slimSourceOrder) any {
++	switch profile {
++	case ProfileMobile:
++		out := make([]domain.MobileWorkOrder, 0, len(items))
++		for _, wo := range items {
++			out = append(out, domain.MobileWorkOrder{
++				ID:         wo.ID,
++				Code:       wo.Code,
++				Title:      wo.Title,
++				Status:     wo.Status,
++				Priority:   wo.Priority,
++				Hub:        wo.Hub,
++				Assignee:   wo.Assignee,
++				PartsCount: len(wo.PartsList),
++				Version:    wo.Version,
++				Seq:        wo.Seq,
++				UpdatedAt:  wo.UpdatedAt,
++				Summary:    domain.SummarizeDescription(wo.Description, 120),
++			})
++		}
++		return out
++	case ProfileCLI:
++		out := make([]domain.CLIWorkOrder, 0, len(items))
++		for _, wo := range items {
++			out = append(out, domain.CLIWorkOrder{
++				ID:       wo.ID,
++				Code:     wo.Code,
++				Status:   wo.Status,
++				Priority: wo.Priority,
++				Hub:      wo.Hub,
++				Version:  wo.Version,
++				Seq:      wo.Seq,
++				Title:    wo.Title,
++			})
++		}
++		return out
++	default:
++		return items
++	}
++}
++
++func injectProfileField(raw []byte, profile string) []byte {
++	trimmed := bytes.TrimSpace(raw)
++	if len(trimmed) > 1 && trimmed[0] == '{' {
++		prefix := []byte(`{"profile":"` + profile + `",`)
++		out := make([]byte, 0, len(prefix)+len(trimmed)-1)
++		out = append(out, prefix...)
++		out = append(out, trimmed[1:]...)
++		return out
++	}
++	return raw
++}
++
+ func (g *Gateway) handleListWorkOrders(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
++	inQuery := r.URL.Query()
++	upQuery := url.Values{}
++	for _, key := range []string{"status", "hub", "priority", "limit", "offset"} {
++		if v := strings.TrimSpace(inQuery.Get(key)); v != "" {
++			upQuery.Set(key, v)
++		}
++	}
++	if profile != ProfileDesktop {
++		upQuery.Set("view", "slim")
++	}
+ 	target := g.orderURL + "/internal/v1/workorders"
+-	if q := r.URL.RawQuery; q != "" {
+-		target += "?" + q
++	if encoded := upQuery.Encode(); encoded != "" {
++		target += "?" + encoded
++	}
++
++	statusCode, payload, err := g.doUpstream(r, http.MethodGet, target, nil)
++	if err != nil {
++		writeEncodedJSON(w, r, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
++		return
++	}
++	if statusCode != http.StatusOK {
++		writeEncodedBytes(w, r, statusCode, "application/json; charset=utf-8", payload)
++		return
++	}
++
++	if profile == ProfileDesktop {
++		writeEncodedBytes(w, r, http.StatusOK, "application/json; charset=utf-8", injectProfileField(payload, ProfileDesktop))
++		return
++	}
++
++	if profile == ProfileMobile {
++		writeEncodedBytes(w, r, http.StatusOK, "application/json; charset=utf-8", injectProfileField(payload, ProfileMobile))
++		return
++	}
++
++	var slimList struct {
++		Items     []domain.MobileWorkOrder `json:"items"`
++		Total     int                      `json:"total"`
++		ServerSeq int64                    `json:"server_seq"`
++	}
++	if err := json.Unmarshal(payload, &slimList); err != nil {
++		writeEncodedJSON(w, r, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: "invalid upstream response"})
++		return
++	}
++
++	format := strings.ToLower(strings.TrimSpace(inQuery.Get("format")))
++	if profile == ProfileCLI && format == "ndjson" {
++		var buf bytes.Buffer
++		enc := json.NewEncoder(&buf)
++		for _, wo := range slimList.Items {
++			_ = enc.Encode(domain.CLIWorkOrder{
++				ID:       wo.ID,
++				Code:     wo.Code,
++				Status:   wo.Status,
++				Priority: wo.Priority,
++				Hub:      wo.Hub,
++				Version:  wo.Version,
++				Seq:      wo.Seq,
++				Title:    wo.Title,
++			})
++		}
++		writeEncodedBytes(w, r, http.StatusOK, "application/x-ndjson", buf.Bytes())
++		return
+ 	}
+-	g.proxyRaw(w, r, http.MethodGet, target, nil)
++
++	cliItems := make([]domain.CLIWorkOrder, 0, len(slimList.Items))
++	for _, wo := range slimList.Items {
++		cliItems = append(cliItems, domain.CLIWorkOrder{
++			ID:       wo.ID,
++			Code:     wo.Code,
++			Status:   wo.Status,
++			Priority: wo.Priority,
++			Hub:      wo.Hub,
++			Version:  wo.Version,
++			Seq:      wo.Seq,
++			Title:    wo.Title,
++		})
++	}
++	writeEncodedJSON(w, r, http.StatusOK, map[string]any{
++		"profile":    profile,
++		"items":      cliItems,
++		"total":      slimList.Total,
++		"server_seq": slimList.ServerSeq,
++	})
+ }
+ 
+ func (g *Gateway) handleGetWorkOrder(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	id := url.PathEscape(r.PathValue("id"))
+-	g.proxyRaw(w, r, http.MethodGet, g.orderURL+"/internal/v1/workorders/"+id, nil)
++	g.proxyEncoded(w, r, http.MethodGet, g.orderURL+"/internal/v1/workorders/"+id, nil)
+ }
+ 
+ func (g *Gateway) handleCreateWorkOrder(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	body, err := io.ReadAll(r.Body)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
+ 		return
+ 	}
+-	g.proxyRaw(w, r, http.MethodPost, g.orderURL+"/internal/v1/workorders", body)
++	g.proxyEncoded(w, r, http.MethodPost, g.orderURL+"/internal/v1/workorders", body)
+ }
+ 
+ func (g *Gateway) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	id := url.PathEscape(r.PathValue("id"))
+ 	body, err := io.ReadAll(r.Body)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
+ 		return
+ 	}
+-	g.proxyRaw(w, r, http.MethodPatch, g.orderURL+"/internal/v1/workorders/"+id+"/status", body)
++	g.proxyEncoded(w, r, http.MethodPatch, g.orderURL+"/internal/v1/workorders/"+id+"/status", body)
+ }
+ 
+ func (g *Gateway) handleAddNote(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	id := url.PathEscape(r.PathValue("id"))
+ 	body, err := io.ReadAll(r.Body)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "failed to read body"})
+ 		return
+ 	}
+-	g.proxyRaw(w, r, http.MethodPost, g.orderURL+"/internal/v1/workorders/"+id+"/notes", body)
++	g.proxyEncoded(w, r, http.MethodPost, g.orderURL+"/internal/v1/workorders/"+id+"/notes", body)
+ }
+ 
+ func (g *Gateway) handleListInventory(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
+ 	target := g.inventoryURL + "/internal/v1/items"
+ 	if q := r.URL.RawQuery; q != "" {
+ 		target += "?" + q
+ 	}
+-	g.proxyRaw(w, r, http.MethodGet, target, nil)
++	g.proxyEncoded(w, r, http.MethodGet, target, nil)
+ }
+ 
+-func (g *Gateway) proxyRaw(w http.ResponseWriter, r *http.Request, method, target string, body []byte) {
++func (g *Gateway) handleSyncWorkOrders(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
++	q := r.URL.Query()
++	cursor := int64(0)
++	if raw := strings.TrimSpace(q.Get("cursor")); raw != "" {
++		parsed, err := strconv.ParseInt(raw, 10, 64)
++		if err != nil || parsed < 0 {
++			writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_cursor", Message: "cursor must be a non-negative integer"})
++			return
++		}
++		cursor = parsed
++	}
++	limit := 20
++	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
++		parsed, err := strconv.Atoi(raw)
++		if err != nil || parsed < 1 || parsed > 100 {
++			writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_limit", Message: "limit must be between 1 and 100"})
++			return
++		}
++		limit = parsed
++	}
++
++	target := fmt.Sprintf("%s/internal/v1/sync/workorders?cursor=%d&limit=%d", g.orderURL, cursor, limit)
++	statusCode, payload, err := g.doUpstream(r, http.MethodGet, target, nil)
++	if err != nil {
++		writeEncodedJSON(w, r, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
++		return
++	}
++	if statusCode != http.StatusOK {
++		writeEncodedBytes(w, r, statusCode, "application/json; charset=utf-8", payload)
++		return
++	}
++
++	if profile == ProfileDesktop {
++		writeEncodedBytes(w, r, http.StatusOK, "application/json; charset=utf-8", injectProfileField(payload, ProfileDesktop))
++		return
++	}
++
++	var internalResp struct {
++		Cursor     int64             `json:"cursor"`
++		NextCursor int64             `json:"next_cursor"`
++		ServerSeq  int64             `json:"server_seq"`
++		HasMore    bool              `json:"has_more"`
++		Changes    []slimSourceOrder `json:"changes"`
++	}
++	if err := json.Unmarshal(payload, &internalResp); err != nil {
++		writeEncodedJSON(w, r, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: "invalid upstream sync response"})
++		return
++	}
++
++	writeEncodedJSON(w, r, http.StatusOK, map[string]any{
++		"profile":     profile,
++		"cursor":      internalResp.Cursor,
++		"next_cursor": internalResp.NextCursor,
++		"server_seq":  internalResp.ServerSeq,
++		"has_more":    internalResp.HasMore,
++		"changes":     projectSlimOrders(profile, internalResp.Changes),
++	})
++}
++
++func (g *Gateway) handleOfflineReplay(w http.ResponseWriter, r *http.Request) {
++	profile, err := resolveProfile(r)
++	if err != nil {
++		setProfileHeaders(w, ProfileDesktop)
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_profile", Message: err.Error()})
++		return
++	}
++	setProfileHeaders(w, profile)
++
++	body, err := io.ReadAll(r.Body)
++	if err != nil || len(bytes.TrimSpace(body)) == 0 {
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "request body is required"})
++		return
++	}
++	var req domain.ReplayRequest
++	if err := json.Unmarshal(body, &req); err != nil {
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "malformed json payload"})
++		return
++	}
++	if strings.TrimSpace(req.ClientID) == "" || len(req.Operations) == 0 {
++		writeEncodedJSON(w, r, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "client_id and non-empty operations are required"})
++		return
++	}
++
++	g.proxyEncoded(w, r, http.MethodPost, g.orderURL+"/internal/v1/offline/replay", body)
++}
++
++func (g *Gateway) doUpstream(r *http.Request, method, target string, body []byte) (int, []byte, error) {
+ 	var bodyReader io.Reader
+ 	if body != nil {
+ 		bodyReader = bytes.NewReader(body)
+ 	}
+ 	req, err := http.NewRequestWithContext(r.Context(), method, target, bodyReader)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
+-		return
++		return 0, nil, err
+ 	}
+ 	if body != nil {
+ 		req.Header.Set("Content-Type", "application/json")
+@@ -181,23 +577,21 @@
+ 	}
+ 	resp, err := g.client.Do(req)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
+-		return
++		return 0, nil, err
+ 	}
+ 	defer resp.Body.Close()
+-
+ 	payload, err := io.ReadAll(resp.Body)
+ 	if err != nil {
+-		writeJSON(w, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
+-		return
++		return 0, nil, err
+ 	}
+-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+-	w.WriteHeader(resp.StatusCode)
+-	_, _ = w.Write(payload)
++	return resp.StatusCode, payload, nil
+ }
+ 
+-func writeJSON(w http.ResponseWriter, status int, payload any) {
+-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+-	w.WriteHeader(status)
+-	_ = json.NewEncoder(w).Encode(payload)
++func (g *Gateway) proxyEncoded(w http.ResponseWriter, r *http.Request, method, target string, body []byte) {
++	statusCode, payload, err := g.doUpstream(r, method, target, body)
++	if err != nil {
++		writeEncodedJSON(w, r, http.StatusBadGateway, domain.ErrorResponse{Error: "bad_gateway", Message: err.Error()})
++		return
++	}
++	writeEncodedBytes(w, r, statusCode, "application/json; charset=utf-8", payload)
+ }
+diff -ruN a/internal/domain/models.go b/internal/domain/models.go
+--- a/internal/domain/models.go	2026-12-28 12:10:29.650271144 +0000
++++ b/internal/domain/models.go	2026-12-28 12:15:07.902410701 +0000
+@@ -1,6 +1,10 @@
+ package domain
+ 
+-import "slices"
++import (
++	"encoding/json"
++	"slices"
++	"strings"
++)
+ 
+ var ValidStatuses = []string{"open", "assigned", "in_progress", "completed"}
+ var ValidPriorities = []string{"low", "medium", "high", "critical"}
+@@ -14,6 +18,21 @@
+ 	return slices.Contains(ValidPriorities, p)
+ }
+ 
++func SummarizeDescription(desc string, maxRunes int) string {
++	desc = strings.TrimSpace(desc)
++	if maxRunes <= 0 {
++		maxRunes = 120
++	}
++	runes := []rune(desc)
++	if len(runes) <= maxRunes {
++		return desc
++	}
++	if maxRunes <= 3 {
++		return string(runes[:maxRunes])
++	}
++	return string(runes[:maxRunes-3]) + "..."
++}
++
+ type InventoryItem struct {
+ 	SKU           string `json:"sku"`
+ 	Name          string `json:"name"`
+@@ -106,12 +125,77 @@
+ 	UpdatedAt     string           `json:"updated_at"`
+ }
+ 
++type MobileWorkOrder struct {
++	ID         string `json:"id"`
++	Code       string `json:"code"`
++	Title      string `json:"title"`
++	Status     string `json:"status"`
++	Priority   string `json:"priority"`
++	Hub        string `json:"hub"`
++	Assignee   string `json:"assignee"`
++	PartsCount int    `json:"parts_count"`
++	Version    int    `json:"version"`
++	Seq        int64  `json:"seq"`
++	UpdatedAt  string `json:"updated_at"`
++	Summary    string `json:"summary"`
++}
++
++type CLIWorkOrder struct {
++	ID       string `json:"id"`
++	Code     string `json:"code"`
++	Status   string `json:"status"`
++	Priority string `json:"priority"`
++	Hub      string `json:"hub"`
++	Version  int    `json:"version"`
++	Seq      int64  `json:"seq"`
++	Title    string `json:"title"`
++}
++
++func ToMobileWorkOrder(wo WorkOrder) MobileWorkOrder {
++	return MobileWorkOrder{
++		ID:         wo.ID,
++		Code:       wo.Code,
++		Title:      wo.Title,
++		Status:     wo.Status,
++		Priority:   wo.Priority,
++		Hub:        wo.Hub,
++		Assignee:   wo.Assignee,
++		PartsCount: len(wo.PartsList),
++		Version:    wo.Version,
++		Seq:        wo.Seq,
++		UpdatedAt:  wo.UpdatedAt,
++		Summary:    SummarizeDescription(wo.Description, 120),
++	}
++}
++
++func ToCLIWorkOrder(wo WorkOrder) CLIWorkOrder {
++	return CLIWorkOrder{
++		ID:       wo.ID,
++		Code:     wo.Code,
++		Status:   wo.Status,
++		Priority: wo.Priority,
++		Hub:      wo.Hub,
++		Version:  wo.Version,
++		Seq:      wo.Seq,
++		Title:    wo.Title,
++	}
++}
++
+ type WorkOrderListResponse struct {
++	Profile   string      `json:"profile,omitempty"`
+ 	Items     []WorkOrder `json:"items"`
+ 	Total     int         `json:"total"`
+ 	ServerSeq int64       `json:"server_seq"`
+ }
+ 
++type InternalSyncResponse struct {
++	Cursor     int64       `json:"cursor"`
++	NextCursor int64       `json:"next_cursor"`
++	ServerSeq  int64       `json:"server_seq"`
++	HasMore    bool        `json:"has_more"`
++	Changes    []WorkOrder `json:"changes"`
++}
++
+ type CreateWorkOrderRequest struct {
+ 	Title          string           `json:"title"`
+ 	Priority       string           `json:"priority"`
+@@ -135,6 +219,35 @@
+ 	ExpectedVersion int    `json:"expected_version,omitempty"`
+ }
+ 
++type ReplayOperation struct {
++	OpID            string          `json:"op_id"`
++	Type            string          `json:"type"`
++	WorkOrderID     string          `json:"workorder_id,omitempty"`
++	ExpectedVersion int             `json:"expected_version,omitempty"`
++	Payload         json.RawMessage `json:"payload"`
++}
++
++type ReplayRequest struct {
++	ClientID   string            `json:"client_id"`
++	Operations []ReplayOperation `json:"operations"`
++}
++
++type ReplayOpResult struct {
++	OpID          string `json:"op_id"`
++	Status        string `json:"status"`
++	WorkOrderID   string `json:"workorder_id,omitempty"`
++	Version       int    `json:"version,omitempty"`
++	Seq           int64  `json:"seq,omitempty"`
++	ServerVersion int    `json:"server_version,omitempty"`
++	Error         string `json:"error,omitempty"`
++}
++
++type ReplayResponse struct {
++	ClientID  string           `json:"client_id"`
++	Processed int              `json:"processed"`
++	Results   []ReplayOpResult `json:"results"`
++}
++
+ type ErrorResponse struct {
+ 	Error         string `json:"error"`
+ 	Message       string `json:"message,omitempty"`
+diff -ruN a/internal/order/http.go b/internal/order/http.go
+--- a/internal/order/http.go	2026-12-28 12:11:25.135858702 +0000
++++ b/internal/order/http.go	2026-12-28 12:25:58.761795853 +0000
+@@ -27,12 +27,14 @@
+ 		q := r.URL.Query()
+ 		limit := parseIntParam(q.Get("limit"), 0)
+ 		offset := parseIntParam(q.Get("offset"), 0)
+-		items, total, serverSeq := svc.ListWorkOrders(q.Get("status"), q.Get("hub"), q.Get("priority"), limit, offset)
+-		writeJSON(w, http.StatusOK, domain.WorkOrderListResponse{
+-			Items:     items,
+-			Total:     total,
+-			ServerSeq: serverSeq,
+-		})
++		raw, err := svc.ListWorkOrdersJSON(q.Get("status"), q.Get("hub"), q.Get("priority"), q.Get("view"), limit, offset)
++		if err != nil {
++			writeJSON(w, http.StatusInternalServerError, domain.ErrorResponse{Error: "internal_error", Message: err.Error()})
++			return
++		}
++		w.Header().Set("Content-Type", "application/json; charset=utf-8")
++		w.WriteHeader(http.StatusOK)
++		_, _ = w.Write(raw)
+ 	})
+ 
+ 	mux.HandleFunc("GET /internal/v1/workorders/{id}", func(w http.ResponseWriter, r *http.Request) {
+@@ -93,6 +95,44 @@
+ 		writeJSON(w, http.StatusOK, wo)
+ 	})
+ 
++	mux.HandleFunc("GET /internal/v1/sync/workorders", func(w http.ResponseWriter, r *http.Request) {
++		q := r.URL.Query()
++		cursor := int64(0)
++		if raw := strings.TrimSpace(q.Get("cursor")); raw != "" {
++			parsed, err := strconv.ParseInt(raw, 10, 64)
++			if err != nil || parsed < 0 {
++				writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_cursor", Message: "cursor must be a non-negative integer"})
++				return
++			}
++			cursor = parsed
++		}
++		limit := 20
++		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
++			parsed, err := strconv.Atoi(raw)
++			if err != nil || parsed < 1 || parsed > 100 {
++				writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "invalid_limit", Message: "limit must be between 1 and 100"})
++				return
++			}
++			limit = parsed
++		}
++		resp := svc.SyncWorkOrders(cursor, limit)
++		writeJSON(w, http.StatusOK, resp)
++	})
++
++	mux.HandleFunc("POST /internal/v1/offline/replay", func(w http.ResponseWriter, r *http.Request) {
++		var req domain.ReplayRequest
++		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
++			writeJSON(w, http.StatusBadRequest, domain.ErrorResponse{Error: "bad_request", Message: "invalid json body"})
++			return
++		}
++		resp, err := svc.ReplayBatch(r.Context(), req)
++		if err != nil {
++			writeServiceError(w, err)
++			return
++		}
++		writeJSON(w, http.StatusOK, resp)
++	})
++
+ 	return mux
+ }
+ 
+diff -ruN a/internal/order/service.go b/internal/order/service.go
+--- a/internal/order/service.go	2026-12-28 12:11:24.547714675 +0000
++++ b/internal/order/service.go	2026-12-28 12:25:51.291966610 +0000
+@@ -33,17 +33,21 @@
+ }
+ 
+ type persistedState struct {
+-	Orders       map[string]*domain.WorkOrder `json:"orders"`
+-	ServerSeq    int64                        `json:"server_seq"`
+-	NextOrderNum int                          `json:"next_order_num"`
++	Orders       map[string]*domain.WorkOrder     `json:"orders"`
++	ServerSeq    int64                            `json:"server_seq"`
++	NextOrderNum int                              `json:"next_order_num"`
++	AppliedOps   map[string]domain.ReplayOpResult `json:"applied_ops"`
+ }
+ 
+ type Service struct {
+-	mu           sync.RWMutex
+-	store        *store.JSONStore
+-	inventoryURL string
+-	httpClient   *http.Client
+-	state        persistedState
++	mu             sync.RWMutex
++	store          *store.JSONStore
++	inventoryURL   string
++	httpClient     *http.Client
++	state          persistedState
++	inflightOps    map[string]chan struct{}
++	cachedListJSON []byte
++	cachedSlimJSON []byte
+ }
+ 
+ func NewService(dataDir, seedFile, inventoryURL string) (*Service, error) {
+@@ -55,10 +59,12 @@
+ 		store:        js,
+ 		inventoryURL: strings.TrimRight(inventoryURL, "/"),
+ 		httpClient:   &http.Client{Timeout: 5 * time.Second},
++		inflightOps:  make(map[string]chan struct{}),
+ 		state: persistedState{
+ 			Orders:       make(map[string]*domain.WorkOrder),
+ 			ServerSeq:    0,
+ 			NextOrderNum: 1049,
++			AppliedOps:   make(map[string]domain.ReplayOpResult),
+ 		},
+ 	}
+ 
+@@ -69,6 +75,9 @@
+ 		if svc.state.Orders == nil {
+ 			svc.state.Orders = make(map[string]*domain.WorkOrder)
+ 		}
++		if svc.state.AppliedOps == nil {
++			svc.state.AppliedOps = make(map[string]domain.ReplayOpResult)
++		}
+ 		if svc.state.NextOrderNum < 1049 {
+ 			svc.state.NextOrderNum = 1049
+ 		}
+@@ -105,6 +114,110 @@
+ 	return len(s.state.Orders), s.state.ServerSeq
+ }
+ 
++func (s *Service) ListWorkOrdersJSON(status, hub, priority, view string, limit, offset int) ([]byte, error) {
++	status = strings.TrimSpace(status)
++	hub = strings.TrimSpace(hub)
++	priority = strings.TrimSpace(priority)
++	view = strings.TrimSpace(view)
++
++	if status == "" && hub == "" && priority == "" && limit == 0 && offset == 0 {
++		if view == "slim" {
++			s.mu.RLock()
++			cached := s.cachedSlimJSON
++			s.mu.RUnlock()
++			if cached != nil {
++				return cached, nil
++			}
++			s.mu.Lock()
++			defer s.mu.Unlock()
++			if s.cachedSlimJSON != nil {
++				return s.cachedSlimJSON, nil
++			}
++			orders := make([]*domain.WorkOrder, 0, len(s.state.Orders))
++			for _, wo := range s.state.Orders {
++				orders = append(orders, wo)
++			}
++			sort.Slice(orders, func(i, j int) bool {
++				return orders[i].Code < orders[j].Code
++			})
++			slim := make([]domain.MobileWorkOrder, 0, len(orders))
++			for _, wo := range orders {
++				slim = append(slim, domain.ToMobileWorkOrder(*wo))
++			}
++			raw, err := json.Marshal(struct {
++				Items     []domain.MobileWorkOrder `json:"items"`
++				Total     int                      `json:"total"`
++				ServerSeq int64                    `json:"server_seq"`
++			}{
++				Items:     slim,
++				Total:     len(slim),
++				ServerSeq: s.state.ServerSeq,
++			})
++			if err != nil {
++				return nil, err
++			}
++			s.cachedSlimJSON = raw
++			return raw, nil
++		}
++
++		s.mu.RLock()
++		cached := s.cachedListJSON
++		s.mu.RUnlock()
++		if cached != nil {
++			return cached, nil
++		}
++
++		s.mu.Lock()
++		defer s.mu.Unlock()
++		if s.cachedListJSON != nil {
++			return s.cachedListJSON, nil
++		}
++		items := make([]*domain.WorkOrder, 0, len(s.state.Orders))
++		for _, wo := range s.state.Orders {
++			items = append(items, wo)
++		}
++		sort.Slice(items, func(i, j int) bool {
++			return items[i].Code < items[j].Code
++		})
++		raw, err := json.Marshal(struct {
++			Items     []*domain.WorkOrder `json:"items"`
++			Total     int                 `json:"total"`
++			ServerSeq int64               `json:"server_seq"`
++		}{
++			Items:     items,
++			Total:     len(items),
++			ServerSeq: s.state.ServerSeq,
++		})
++		if err != nil {
++			return nil, err
++		}
++		s.cachedListJSON = raw
++		return raw, nil
++	}
++
++	items, total, serverSeq := s.ListWorkOrders(status, hub, priority, limit, offset)
++	if view == "slim" {
++		slim := make([]domain.MobileWorkOrder, 0, len(items))
++		for _, wo := range items {
++			slim = append(slim, domain.ToMobileWorkOrder(wo))
++		}
++		return json.Marshal(struct {
++			Items     []domain.MobileWorkOrder `json:"items"`
++			Total     int                      `json:"total"`
++			ServerSeq int64                    `json:"server_seq"`
++		}{
++			Items:     slim,
++			Total:     total,
++			ServerSeq: serverSeq,
++		})
++	}
++	return json.Marshal(domain.WorkOrderListResponse{
++		Items:     items,
++		Total:     total,
++		ServerSeq: serverSeq,
++	})
++}
++
+ func (s *Service) ListWorkOrders(status, hub, priority string, limit, offset int) ([]domain.WorkOrder, int, int64) {
+ 	s.mu.RLock()
+ 	defer s.mu.RUnlock()
+@@ -155,6 +268,49 @@
+ 	return cloneWorkOrder(*wo), nil
+ }
+ 
++func (s *Service) SyncWorkOrders(cursor int64, limit int) domain.InternalSyncResponse {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++
++	if cursor < 0 {
++		cursor = 0
++	}
++	if limit <= 0 {
++		limit = 20
++	}
++	if limit > 100 {
++		limit = 100
++	}
++
++	changes := make([]domain.WorkOrder, 0, len(s.state.Orders))
++	for _, wo := range s.state.Orders {
++		if wo.Seq > cursor {
++			changes = append(changes, cloneWorkOrder(*wo))
++		}
++	}
++	sort.Slice(changes, func(i, j int) bool {
++		return changes[i].Seq < changes[j].Seq
++	})
++
++	hasMore := false
++	if len(changes) > limit {
++		changes = changes[:limit]
++		hasMore = true
++	}
++	nextCursor := cursor
++	if len(changes) > 0 {
++		nextCursor = changes[len(changes)-1].Seq
++	}
++
++	return domain.InternalSyncResponse{
++		Cursor:     cursor,
++		NextCursor: nextCursor,
++		ServerSeq:  s.state.ServerSeq,
++		HasMore:    hasMore,
++		Changes:    changes,
++	}
++}
++
+ func (s *Service) reserveInventory(ctx context.Context, woID, idemKey string, parts []domain.PartAllocation) ([]domain.PartAllocation, error) {
+ 	if len(parts) == 0 {
+ 		return []domain.PartAllocation{}, nil
+@@ -218,46 +374,7 @@
+ 	return allocated, nil
+ }
+ 
+-func (s *Service) CreateWorkOrder(ctx context.Context, req domain.CreateWorkOrderRequest) (domain.WorkOrder, error) {
+-	title := strings.TrimSpace(req.Title)
+-	if title == "" {
+-		return domain.WorkOrder{}, fmt.Errorf("%w: title is required", ErrInvalidRequest)
+-	}
+-	priority := strings.TrimSpace(req.Priority)
+-	if priority == "" {
+-		priority = "medium"
+-	}
+-	if !domain.IsValidPriority(priority) {
+-		return domain.WorkOrder{}, fmt.Errorf("%w: invalid priority %q", ErrInvalidRequest, priority)
+-	}
+-	hub := strings.TrimSpace(req.Hub)
+-	if hub == "" {
+-		hub = "north-grid"
+-	}
+-	assignee := strings.TrimSpace(req.Assignee)
+-	if assignee == "" {
+-		assignee = "Tech-Alex-01"
+-	}
+-	desc := strings.TrimSpace(req.Description)
+-	if desc == "" {
+-		desc = fmt.Sprintf("Field maintenance ticket created for %s at hub %s.", title, hub)
+-	}
+-
+-	// Reserve order number only after inventory succeeds to avoid gaps on rejected orders.
+-	var allocated []domain.PartAllocation
+-	if len(req.PartsList) > 0 {
+-		var err error
+-		allocated, err = s.reserveInventory(ctx, "pending", strings.TrimSpace(req.IdempotencyKey), req.PartsList)
+-		if err != nil {
+-			return domain.WorkOrder{}, err
+-		}
+-	} else {
+-		allocated = []domain.PartAllocation{}
+-	}
+-
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-
++func (s *Service) buildWorkOrderLocked(title, priority, hub, assignee, desc string, allocated []domain.PartAllocation) *domain.WorkOrder {
+ 	num := s.state.NextOrderNum
+ 	s.state.NextOrderNum++
+ 	s.state.ServerSeq++
+@@ -266,7 +383,7 @@
+ 	woID := fmt.Sprintf("wo-%d", num)
+ 	code := fmt.Sprintf("WO-%d", num)
+ 
+-	wo := &domain.WorkOrder{
++	return &domain.WorkOrder{
+ 		ID:          woID,
+ 		Code:        code,
+ 		Title:       title,
+@@ -304,9 +421,60 @@
+ 		CreatedAt:   now,
+ 		UpdatedAt:   now,
+ 	}
+-	s.state.Orders[woID] = wo
++}
+ 
+-	if err := s.store.Save(&s.state, "create_order", woID, code); err != nil {
++func normalizeCreateRequest(req domain.CreateWorkOrderRequest) (title, priority, hub, assignee, desc string, err error) {
++	title = strings.TrimSpace(req.Title)
++	if title == "" {
++		return "", "", "", "", "", fmt.Errorf("%w: title is required", ErrInvalidRequest)
++	}
++	priority = strings.TrimSpace(req.Priority)
++	if priority == "" {
++		priority = "medium"
++	}
++	if !domain.IsValidPriority(priority) {
++		return "", "", "", "", "", fmt.Errorf("%w: invalid priority %q", ErrInvalidRequest, priority)
++	}
++	hub = strings.TrimSpace(req.Hub)
++	if hub == "" {
++		hub = "north-grid"
++	}
++	assignee = strings.TrimSpace(req.Assignee)
++	if assignee == "" {
++		assignee = "Tech-Alex-01"
++	}
++	desc = strings.TrimSpace(req.Description)
++	if desc == "" {
++		desc = fmt.Sprintf("Field maintenance ticket created for %s at hub %s.", title, hub)
++	}
++	return title, priority, hub, assignee, desc, nil
++}
++
++func (s *Service) CreateWorkOrder(ctx context.Context, req domain.CreateWorkOrderRequest) (domain.WorkOrder, error) {
++	title, priority, hub, assignee, desc, err := normalizeCreateRequest(req)
++	if err != nil {
++		return domain.WorkOrder{}, err
++	}
++
++	var allocated []domain.PartAllocation
++	if len(req.PartsList) > 0 {
++		allocated, err = s.reserveInventory(ctx, "pending", strings.TrimSpace(req.IdempotencyKey), req.PartsList)
++		if err != nil {
++			return domain.WorkOrder{}, err
++		}
++	} else {
++		allocated = []domain.PartAllocation{}
++	}
++
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	wo := s.buildWorkOrderLocked(title, priority, hub, assignee, desc, allocated)
++	s.state.Orders[wo.ID] = wo
++
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
++	if err := s.store.Save(&s.state, "create_order", wo.ID, wo.Code); err != nil {
+ 		return domain.WorkOrder{}, err
+ 	}
+ 	return cloneWorkOrder(*wo), nil
+@@ -351,6 +519,8 @@
+ 		Detail:    note,
+ 	})
+ 
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
+ 	if err := s.store.Save(&s.state, "update_status", id, status); err != nil {
+ 		return domain.WorkOrder{}, err
+ 	}
+@@ -391,12 +561,319 @@
+ 		Detail:    note,
+ 	})
+ 
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
+ 	if err := s.store.Save(&s.state, "add_note", id, actor); err != nil {
+ 		return domain.WorkOrder{}, err
+ 	}
+ 	return cloneWorkOrder(*wo), nil
+ }
+ 
++func (s *Service) ReplayBatch(ctx context.Context, req domain.ReplayRequest) (domain.ReplayResponse, error) {
++	clientID := strings.TrimSpace(req.ClientID)
++	if clientID == "" {
++		return domain.ReplayResponse{}, fmt.Errorf("%w: client_id is required", ErrInvalidRequest)
++	}
++	if len(req.Operations) == 0 {
++		return domain.ReplayResponse{}, fmt.Errorf("%w: operations must not be empty", ErrInvalidRequest)
++	}
++	for idx, op := range req.Operations {
++		if strings.TrimSpace(op.OpID) == "" {
++			return domain.ReplayResponse{}, fmt.Errorf("%w: operation[%d] missing op_id", ErrInvalidRequest, idx)
++		}
++		switch op.Type {
++		case "create_order", "update_status", "add_note":
++		default:
++			return domain.ReplayResponse{}, fmt.Errorf("%w: operation[%d] unsupported type %q", ErrInvalidRequest, idx, op.Type)
++		}
++	}
++
++	results := make([]domain.ReplayOpResult, 0, len(req.Operations))
++	for _, op := range req.Operations {
++		results = append(results, s.executeReplayOp(ctx, clientID, op))
++	}
++	return domain.ReplayResponse{
++		ClientID:  clientID,
++		Processed: len(results),
++		Results:   results,
++	}, nil
++}
++
++func (s *Service) executeReplayOp(ctx context.Context, clientID string, op domain.ReplayOperation) domain.ReplayOpResult {
++	opID := strings.TrimSpace(op.OpID)
++
++	// Per-op_id single-flight gate ensures concurrent identical replays never double-execute.
++	for {
++		s.mu.Lock()
++		if existing, ok := s.state.AppliedOps[opID]; ok {
++			s.mu.Unlock()
++			dup := existing
++			dup.Status = "duplicate"
++			dup.Error = ""
++			return dup
++		}
++		if waitCh, busy := s.inflightOps[opID]; busy {
++			s.mu.Unlock()
++			select {
++			case <-waitCh:
++				continue
++			case <-ctx.Done():
++				return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: ctx.Err().Error()}
++			}
++		}
++		waitCh := make(chan struct{})
++		s.inflightOps[opID] = waitCh
++		s.mu.Unlock()
++
++		defer func() {
++			s.mu.Lock()
++			delete(s.inflightOps, opID)
++			close(waitCh)
++			s.mu.Unlock()
++		}()
++		break
++	}
++
++	switch op.Type {
++	case "create_order":
++		return s.replayCreateOrder(ctx, clientID, opID, op)
++	case "update_status":
++		return s.replayUpdateStatus(clientID, opID, op)
++	case "add_note":
++		return s.replayAddNote(clientID, opID, op)
++	default:
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: "unsupported operation type"}
++	}
++}
++
++func (s *Service) replayCreateOrder(ctx context.Context, clientID, opID string, op domain.ReplayOperation) domain.ReplayOpResult {
++	var createReq domain.CreateWorkOrderRequest
++	if len(op.Payload) > 0 {
++		if err := json.Unmarshal(op.Payload, &createReq); err != nil {
++			return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: "invalid create_order payload"}
++		}
++	}
++	title, priority, hub, assignee, desc, err := normalizeCreateRequest(createReq)
++	if err != nil {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: err.Error()}
++	}
++
++	var allocated []domain.PartAllocation
++	if len(createReq.PartsList) > 0 {
++		allocated, err = s.reserveInventory(ctx, "replay:"+opID, opID, createReq.PartsList)
++		if err != nil {
++			return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: err.Error()}
++		}
++	} else {
++		allocated = []domain.PartAllocation{}
++	}
++
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	if existing, ok := s.state.AppliedOps[opID]; ok {
++		dup := existing
++		dup.Status = "duplicate"
++		dup.Error = ""
++		return dup
++	}
++
++	wo := s.buildWorkOrderLocked(title, priority, hub, assignee, desc, allocated)
++	s.state.Orders[wo.ID] = wo
++
++	applied := domain.ReplayOpResult{
++		OpID:        opID,
++		Status:      "applied",
++		WorkOrderID: wo.ID,
++		Version:     wo.Version,
++		Seq:         wo.Seq,
++	}
++	s.state.AppliedOps[opID] = applied
++
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
++	if err := s.store.Save(&s.state, "replay_create_order", wo.ID, fmt.Sprintf("client=%s op=%s", clientID, opID)); err != nil {
++		delete(s.state.Orders, wo.ID)
++		delete(s.state.AppliedOps, opID)
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: err.Error()}
++	}
++	return applied
++}
++
++func (s *Service) replayUpdateStatus(clientID, opID string, op domain.ReplayOperation) domain.ReplayOpResult {
++	var payload struct {
++		WorkOrderID     string `json:"workorder_id,omitempty"`
++		Status          string `json:"status"`
++		Actor           string `json:"actor,omitempty"`
++		Note            string `json:"note,omitempty"`
++		ExpectedVersion int    `json:"expected_version,omitempty"`
++	}
++	if len(op.Payload) > 0 {
++		if err := json.Unmarshal(op.Payload, &payload); err != nil {
++			return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: "invalid update_status payload"}
++		}
++	}
++	woID := strings.TrimSpace(op.WorkOrderID)
++	if woID == "" {
++		woID = strings.TrimSpace(payload.WorkOrderID)
++	}
++	expectedVer := op.ExpectedVersion
++	if expectedVer == 0 {
++		expectedVer = payload.ExpectedVersion
++	}
++	status := strings.TrimSpace(payload.Status)
++	if woID == "" || !domain.IsValidStatus(status) {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: woID, Error: "invalid workorder_id or status"}
++	}
++
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	if existing, ok := s.state.AppliedOps[opID]; ok {
++		dup := existing
++		dup.Status = "duplicate"
++		dup.Error = ""
++		return dup
++	}
++	wo, ok := s.state.Orders[woID]
++	if !ok {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: woID, Error: "workorder not found"}
++	}
++	if expectedVer > 0 && expectedVer != wo.Version {
++		return domain.ReplayOpResult{
++			OpID:          opID,
++			Status:        "conflict",
++			WorkOrderID:   wo.ID,
++			Version:       wo.Version,
++			Seq:           wo.Seq,
++			ServerVersion: wo.Version,
++			Error:         fmt.Sprintf("version conflict: expected %d, server has %d", expectedVer, wo.Version),
++		}
++	}
++
++	now := time.Now().UTC().Format(time.RFC3339)
++	actor := strings.TrimSpace(payload.Actor)
++	if actor == "" {
++		actor = wo.Assignee
++	}
++	note := strings.TrimSpace(payload.Note)
++	if note == "" {
++		note = fmt.Sprintf("Offline replay transitioned status from %s to %s.", wo.Status, status)
++	}
++
++	wo.Status = status
++	wo.Version++
++	s.state.ServerSeq++
++	wo.Seq = s.state.ServerSeq
++	wo.UpdatedAt = now
++	wo.AuditTrail = append(wo.AuditTrail, domain.AuditEntry{
++		Timestamp: now,
++		Actor:     actor,
++		Action:    "status_" + status,
++		Detail:    note,
++	})
++
++	applied := domain.ReplayOpResult{
++		OpID:        opID,
++		Status:      "applied",
++		WorkOrderID: wo.ID,
++		Version:     wo.Version,
++		Seq:         wo.Seq,
++	}
++	s.state.AppliedOps[opID] = applied
++
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
++	if err := s.store.Save(&s.state, "replay_update_status", wo.ID, fmt.Sprintf("client=%s op=%s status=%s", clientID, opID, status)); err != nil {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: wo.ID, Error: err.Error()}
++	}
++	return applied
++}
++
++func (s *Service) replayAddNote(clientID, opID string, op domain.ReplayOperation) domain.ReplayOpResult {
++	var payload struct {
++		WorkOrderID     string `json:"workorder_id,omitempty"`
++		Actor           string `json:"actor,omitempty"`
++		Note            string `json:"note"`
++		ExpectedVersion int    `json:"expected_version,omitempty"`
++	}
++	if len(op.Payload) > 0 {
++		if err := json.Unmarshal(op.Payload, &payload); err != nil {
++			return domain.ReplayOpResult{OpID: opID, Status: "rejected", Error: "invalid add_note payload"}
++		}
++	}
++	woID := strings.TrimSpace(op.WorkOrderID)
++	if woID == "" {
++		woID = strings.TrimSpace(payload.WorkOrderID)
++	}
++	expectedVer := op.ExpectedVersion
++	if expectedVer == 0 {
++		expectedVer = payload.ExpectedVersion
++	}
++	note := strings.TrimSpace(payload.Note)
++	if woID == "" || note == "" {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: woID, Error: "workorder_id and note are required"}
++	}
++
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	if existing, ok := s.state.AppliedOps[opID]; ok {
++		dup := existing
++		dup.Status = "duplicate"
++		dup.Error = ""
++		return dup
++	}
++	wo, ok := s.state.Orders[woID]
++	if !ok {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: woID, Error: "workorder not found"}
++	}
++	if expectedVer > 0 && expectedVer != wo.Version {
++		return domain.ReplayOpResult{
++			OpID:          opID,
++			Status:        "conflict",
++			WorkOrderID:   wo.ID,
++			Version:       wo.Version,
++			Seq:           wo.Seq,
++			ServerVersion: wo.Version,
++			Error:         fmt.Sprintf("version conflict: expected %d, server has %d", expectedVer, wo.Version),
++		}
++	}
++
++	now := time.Now().UTC().Format(time.RFC3339)
++	actor := strings.TrimSpace(payload.Actor)
++	if actor == "" {
++		actor = wo.Assignee
++	}
++
++	wo.Version++
++	s.state.ServerSeq++
++	wo.Seq = s.state.ServerSeq
++	wo.UpdatedAt = now
++	wo.AuditTrail = append(wo.AuditTrail, domain.AuditEntry{
++		Timestamp: now,
++		Actor:     actor,
++		Action:    "note_added",
++		Detail:    note,
++	})
++
++	applied := domain.ReplayOpResult{
++		OpID:        opID,
++		Status:      "applied",
++		WorkOrderID: wo.ID,
++		Version:     wo.Version,
++		Seq:         wo.Seq,
++	}
++	s.state.AppliedOps[opID] = applied
++
++	s.cachedListJSON = nil
++	s.cachedSlimJSON = nil
++	if err := s.store.Save(&s.state, "replay_add_note", wo.ID, fmt.Sprintf("client=%s op=%s", clientID, opID)); err != nil {
++		return domain.ReplayOpResult{OpID: opID, Status: "rejected", WorkOrderID: wo.ID, Error: err.Error()}
++	}
++	return applied
++}
++
+ func cloneWorkOrder(wo domain.WorkOrder) domain.WorkOrder {
+ 	cp := wo
+ 	if wo.EquipmentMeta.TelemetryBaseline != nil {
+diff -ruN a/web/app.js b/web/app.js
+--- a/web/app.js	2026-12-28 12:12:39.226002193 +0000
++++ b/web/app.js	2026-12-28 12:17:02.314428391 +0000
+@@ -1,9 +1,14 @@
++const QUEUE_KEY = "fieldops_offline_queue_v1";
++const CLIENT_ID_KEY = "fieldops_client_id_v1";
++
+ const state = {
+   workorders: [],
+   inventory: [],
+   serverSeq: 0,
++  resolvedProfile: "desktop",
+   hubFilter: "",
+   statusFilter: "",
++  isSyncing: false,
+ };
+ 
+ const NEXT_STATUS = {
+@@ -14,12 +19,19 @@
+ };
+ 
+ const els = {
++  sidebar: document.getElementById("sidebar-drawer"),
++  backdrop: document.getElementById("drawer-backdrop"),
+   hubFilter: document.getElementById("hub-filter"),
+   statusFilter: document.getElementById("status-filter"),
+   statOrders: document.getElementById("stat-orders"),
+   statSkus: document.getElementById("stat-skus"),
+   statSeq: document.getElementById("stat-seq"),
++  statProfile: document.getElementById("stat-profile"),
++  netIndicator: document.getElementById("network-indicator"),
++  pendingStatus: document.getElementById("pending-sync-status"),
++  syncBtn: document.getElementById("btn-sync-offline"),
+   woTbody: document.getElementById("wo-tbody"),
++  woCardList: document.getElementById("wo-card-list"),
+   invPanel: document.getElementById("inventory-panel"),
+   invTbody: document.getElementById("inventory-tbody"),
+   banner: document.getElementById("status-banner"),
+@@ -30,6 +42,45 @@
+   detailBody: document.getElementById("detail-body"),
+ };
+ 
++function getClientProfile() {
++  return window.innerWidth <= 767 ? "mobile" : "desktop";
++}
++
++function getClientID() {
++  let cid = localStorage.getItem(CLIENT_ID_KEY);
++  if (!cid) {
++    cid = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
++    localStorage.setItem(CLIENT_ID_KEY, cid);
++  }
++  return cid;
++}
++
++function loadQueue() {
++  try {
++    const raw = localStorage.getItem(QUEUE_KEY);
++    if (!raw) return [];
++    const parsed = JSON.parse(raw);
++    return Array.isArray(parsed) ? parsed : [];
++  } catch {
++    return [];
++  }
++}
++
++function saveQueue(ops) {
++  localStorage.setItem(QUEUE_KEY, JSON.stringify(ops));
++  renderSyncBar();
++}
++
++function enqueueOfflineOp(op) {
++  const queue = loadQueue();
++  queue.push(op);
++  saveQueue(queue);
++}
++
++function makeOpID(prefix) {
++  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
++}
++
+ function showBanner(msg) {
+   els.banner.textContent = msg;
+   els.banner.classList.remove("hidden");
+@@ -43,13 +94,57 @@
+     .replace(/"/g, "&quot;");
+ }
+ 
++function renderSyncBar() {
++  const queue = loadQueue();
++  const online = navigator.onLine;
++  els.netIndicator.textContent = online ? "Online" : "Offline";
++  els.netIndicator.className = `net-pill ${online ? "net-online" : "net-offline"}`;
++  els.pendingStatus.textContent = `Pending Sync: ${queue.length}`;
++}
++
++function mergedWorkOrders() {
++  const list = state.workorders.map((wo) => ({ ...wo }));
++  const queue = loadQueue();
++  for (const op of queue) {
++    if (op.type === "create_order" && op.payload) {
++      list.unshift({
++        id: `queued-${op.op_id}`,
++        code: "QUEUED",
++        title: op.payload.title || "Queued Work Order",
++        status: "open",
++        priority: op.payload.priority || "medium",
++        hub: op.payload.hub || "north-grid",
++        assignee: op.payload.assignee || "Tech-Alex-01",
++        parts_count: Array.isArray(op.payload.parts_list) ? op.payload.parts_list.length : 0,
++        parts_list: op.payload.parts_list || [],
++        summary: (op.payload.description || "Queued offline — pending replay.").slice(0, 120),
++        version: 0,
++        seq: 0,
++        queued: true,
++      });
++    } else if (op.type === "update_status" && op.workorder_id && op.payload) {
++      const target = list.find((w) => w.id === op.workorder_id);
++      if (target) {
++        target.status = op.payload.status;
++        target.queued = true;
++      }
++    }
++  }
++  return list;
++}
++
+ async function fetchWorkOrders() {
++  const profile = getClientProfile();
+   const params = new URLSearchParams();
+   if (state.hubFilter) params.set("hub", state.hubFilter);
+   if (state.statusFilter) params.set("status", state.statusFilter);
+   const query = params.toString() ? `?${params.toString()}` : "";
+-  const resp = await fetch(`/api/v1/workorders${query}`);
++
++  const resp = await fetch(`/api/v1/workorders${query}`, {
++    headers: { "X-Client-Profile": profile },
++  });
+   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
++  state.resolvedProfile = resp.headers.get("X-Resolved-Profile") || profile;
+   const data = await resp.json();
+   state.workorders = data.items || [];
+   state.serverSeq = data.server_seq || 0;
+@@ -57,7 +152,9 @@
+ }
+ 
+ async function fetchInventory() {
+-  const resp = await fetch("/api/v1/inventory");
++  const resp = await fetch("/api/v1/inventory", {
++    headers: { "X-Client-Profile": getClientProfile() },
++  });
+   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+   const data = await resp.json();
+   state.inventory = data.items || [];
+@@ -65,16 +162,19 @@
+ }
+ 
+ function renderWorkOrders() {
+-  els.statOrders.textContent = String(state.workorders.length);
++  const items = mergedWorkOrders();
++  els.statOrders.textContent = String(items.length);
+   els.statSeq.textContent = String(state.serverSeq);
++  els.statProfile.textContent = state.resolvedProfile;
+ 
+-  els.woTbody.innerHTML = state.workorders
++  els.woTbody.innerHTML = items
+     .map((wo) => {
+       const partsCount = Array.isArray(wo.parts_list) ? wo.parts_list.length : (wo.parts_count || 0);
+       const nextSt = NEXT_STATUS[wo.status] || "assigned";
++      const queuedTag = wo.queued ? ' <span class="badge badge-queued">queued</span>' : "";
+       return `
+         <tr data-wo-id="${escapeHtml(wo.id)}">
+-          <td><strong>${escapeHtml(wo.code)}</strong></td>
++          <td><strong>${escapeHtml(wo.code)}</strong>${queuedTag}</td>
+           <td>${escapeHtml(wo.title)}</td>
+           <td>${escapeHtml(wo.hub)}</td>
+           <td class="prio-${escapeHtml(wo.priority)}">${escapeHtml(wo.priority)}</td>
+@@ -84,10 +184,10 @@
+           <td>v${wo.version} / #${wo.seq}</td>
+           <td>
+             <div class="row-actions">
+-              <button type="button" class="btn btn-small" data-action="advance" data-id="${escapeHtml(wo.id)}" data-next="${nextSt}" data-ver="${wo.version}">
++              <button type="button" class="btn btn-small" data-action="advance" data-id="${escapeHtml(wo.id)}" data-next="${nextSt}" data-ver="${wo.version}" ${wo.queued ? "disabled" : ""}>
+                 Advance Status
+               </button>
+-              <button type="button" class="btn btn-small" data-action="detail" data-id="${escapeHtml(wo.id)}">
++              <button type="button" class="btn btn-small" data-action="detail" data-id="${escapeHtml(wo.id)}" ${wo.queued ? "disabled" : ""}>
+                 Details
+               </button>
+             </div>
+@@ -96,6 +196,42 @@
+       `;
+     })
+     .join("");
++
++  els.woCardList.innerHTML = items
++    .map((wo) => {
++      const partsCount = Array.isArray(wo.parts_list) ? wo.parts_list.length : (wo.parts_count || 0);
++      const summary = wo.summary || (wo.description ? wo.description.slice(0, 120) : "");
++      const nextSt = NEXT_STATUS[wo.status] || "assigned";
++      const queuedTag = wo.queued ? '<span class="badge badge-queued">Queued Offline</span>' : "";
++      return `
++        <article class="wo-card" role="listitem" data-wo-id="${escapeHtml(wo.id)}">
++          <div class="wo-card-top">
++            <span class="wo-card-code">${escapeHtml(wo.code)}</span>
++            <div>
++              ${queuedTag}
++              <span class="badge badge-${escapeHtml(wo.status)}">${escapeHtml(wo.status)}</span>
++            </div>
++          </div>
++          <h3 class="wo-card-title">${escapeHtml(wo.title)}</h3>
++          <p class="wo-card-summary">${escapeHtml(summary)}</p>
++          <div class="wo-card-meta">
++            <span>Hub: <strong>${escapeHtml(wo.hub)}</strong></span>
++            <span class="prio-${escapeHtml(wo.priority)}">Priority: ${escapeHtml(wo.priority)}</span>
++            <span>Parts: ${partsCount}</span>
++            <span>v${wo.version} / #${wo.seq}</span>
++          </div>
++          <div class="wo-card-actions">
++            <button type="button" class="btn btn-secondary" data-action="advance" data-id="${escapeHtml(wo.id)}" data-next="${nextSt}" data-ver="${wo.version}" ${wo.queued ? "disabled" : ""}>
++              Advance Status
++            </button>
++            <button type="button" class="btn btn-secondary" data-action="detail" data-id="${escapeHtml(wo.id)}" ${wo.queued ? "disabled" : ""}>
++              Details
++            </button>
++          </div>
++        </article>
++      `;
++    })
++    .join("");
+ }
+ 
+ function renderInventory() {
+@@ -128,48 +264,161 @@
+ }
+ 
+ async function advanceStatus(id, nextStatus, version) {
+-  const resp = await fetch(`/api/v1/workorders/${encodeURIComponent(id)}/status`, {
+-    method: "PATCH",
+-    headers: { "Content-Type": "application/json" },
+-    body: JSON.stringify({
++  const op = {
++    op_id: makeOpID("ui-status"),
++    type: "update_status",
++    workorder_id: id,
++    expected_version: Number(version),
++    payload: {
+       status: nextStatus,
+-      expected_version: Number(version),
+-    }),
+-  });
+-  if (!resp.ok) {
+-    const err = await resp.json().catch(() => ({}));
+-    showBanner(`Update failed: ${err.message || resp.status}`);
++      note: `Updated status to ${nextStatus} via FieldOps Web UI`,
++    },
++  };
++
++  if (!navigator.onLine) {
++    enqueueOfflineOp(op);
++    renderWorkOrders();
++    showBanner(`Offline: queued status update for ${id} (${nextStatus}).`);
+     return;
+   }
+-  showBanner(`Updated ${id} to ${nextStatus}`);
+-  await fetchWorkOrders();
++
++  try {
++    const resp = await fetch(`/api/v1/workorders/${encodeURIComponent(id)}/status`, {
++      method: "PATCH",
++      headers: {
++        "Content-Type": "application/json",
++        "X-Client-Profile": getClientProfile(),
++      },
++      body: JSON.stringify({
++        status: nextStatus,
++        expected_version: Number(version),
++      }),
++    });
++    if (!resp.ok) {
++      const err = await resp.json().catch(() => ({}));
++      showBanner(`Update failed: ${err.message || resp.status}`);
++      return;
++    }
++    showBanner(`Updated ${id} to ${nextStatus}`);
++    await fetchWorkOrders();
++  } catch {
++    enqueueOfflineOp(op);
++    renderWorkOrders();
++    showBanner(`Network unavailable: queued status update for ${id}.`);
++  }
+ }
+ 
+ async function openDetail(id) {
+-  const resp = await fetch(`/api/v1/workorders/${encodeURIComponent(id)}`);
+-  if (!resp.ok) return;
+-  const wo = await resp.json();
+-  const auditHtml = (wo.audit_trail || [])
+-    .map((a) => `<li><code>${escapeHtml(a.timestamp)}</code> [${escapeHtml(a.actor)}] ${escapeHtml(a.detail)}</li>`)
+-    .join("");
+-  els.detailBody.innerHTML = `
+-    <p><strong>${escapeHtml(wo.code)}</strong> — ${escapeHtml(wo.title)}</p>
+-    <p>Hub: ${escapeHtml(wo.hub)} | Priority: ${escapeHtml(wo.priority)} | Status: ${escapeHtml(wo.status)} | Version: v${wo.version}</p>
+-    <p>${escapeHtml(wo.description)}</p>
+-    <h4>Audit Trail</h4>
+-    <ul>${auditHtml}</ul>
+-  `;
+-  els.detailModal.classList.remove("hidden");
++  try {
++    const resp = await fetch(`/api/v1/workorders/${encodeURIComponent(id)}`, {
++      headers: { "X-Client-Profile": getClientProfile() },
++    });
++    if (!resp.ok) return;
++    const wo = await resp.json();
++    const auditHtml = (wo.audit_trail || [])
++      .map((a) => `<li><code>${escapeHtml(a.timestamp)}</code> [${escapeHtml(a.actor)}] ${escapeHtml(a.detail)}</li>`)
++      .join("");
++    els.detailBody.innerHTML = `
++      <p><strong>${escapeHtml(wo.code)}</strong> — ${escapeHtml(wo.title)}</p>
++      <p>Hub: ${escapeHtml(wo.hub)} | Priority: ${escapeHtml(wo.priority)} | Status: ${escapeHtml(wo.status)} | Version: v${wo.version}</p>
++      <p>${escapeHtml(wo.description)}</p>
++      <h4>Audit Trail</h4>
++      <ul>${auditHtml}</ul>
++    `;
++    els.detailModal.classList.remove("hidden");
++  } catch {
++    showBanner("Unable to load full work order details while offline.");
++  }
++}
++
++async function syncOfflineQueue() {
++  if (state.isSyncing) return;
++  const queue = loadQueue();
++  if (queue.length === 0) {
++    renderSyncBar();
++    if (navigator.onLine) {
++      await fetchWorkOrders().catch(() => {});
++    }
++    return;
++  }
++  if (!navigator.onLine) {
++    showBanner("Still offline — queued operations will replay once connected.");
++    return;
++  }
++
++  state.isSyncing = true;
++  try {
++    const resp = await fetch("/api/v1/offline/replay", {
++      method: "POST",
++      headers: {
++        "Content-Type": "application/json",
++        "X-Client-Profile": getClientProfile(),
++      },
++      body: JSON.stringify({
++        client_id: getClientID(),
++        operations: queue,
++      }),
++    });
++    if (!resp.ok) {
++      const err = await resp.json().catch(() => ({}));
++      showBanner(`Offline replay failed: ${err.message || resp.status}`);
++      return;
++    }
++    const data = await resp.json();
++    const resultsByID = new Map((data.results || []).map((r) => [r.op_id, r]));
++    const remaining = [];
++    let applied = 0;
++    let duplicates = 0;
++    let conflicts = 0;
++
++    for (const op of queue) {
++      const res = resultsByID.get(op.op_id);
++      if (!res) {
++        remaining.push(op);
++      } else if (res.status === "applied") {
++        applied++;
++      } else if (res.status === "duplicate") {
++        duplicates++;
++      } else if (res.status === "conflict") {
++        conflicts++;
++      }
++    }
++
++    saveQueue(remaining);
++    showBanner(`Synced offline queue: ${applied} applied, ${duplicates} duplicate, ${conflicts} conflict.`);
++    await Promise.all([fetchWorkOrders(), fetchInventory()]);
++  } catch (err) {
++    showBanner(`Offline sync postponed: ${err.message}`);
++  } finally {
++    state.isSyncing = false;
++    renderSyncBar();
++  }
+ }
+ 
++function openDrawer() {
++  els.sidebar.classList.add("drawer-open");
++  els.backdrop.classList.remove("hidden");
++}
++
++function closeDrawer() {
++  els.sidebar.classList.remove("drawer-open");
++  els.backdrop.classList.add("hidden");
++}
++
++document.getElementById("btn-open-drawer").addEventListener("click", openDrawer);
++document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
++els.backdrop.addEventListener("click", closeDrawer);
++
+ els.hubFilter.addEventListener("change", () => {
+   state.hubFilter = els.hubFilter.value;
+-  fetchWorkOrders();
++  closeDrawer();
++  fetchWorkOrders().catch(() => {});
+ });
+ 
+ els.statusFilter.addEventListener("change", () => {
+   state.statusFilter = els.statusFilter.value;
+-  fetchWorkOrders();
++  closeDrawer();
++  fetchWorkOrders().catch(() => {});
+ });
+ 
+ document.getElementById("btn-toggle-inventory").addEventListener("click", () => {
+@@ -192,9 +441,13 @@
+   els.detailModal.classList.add("hidden");
+ });
+ 
+-els.woTbody.addEventListener("click", (e) => {
++els.syncBtn.addEventListener("click", () => {
++  syncOfflineQueue();
++});
++
++function handleActionClick(e) {
+   const btn = e.target.closest("button[data-action]");
+-  if (!btn) return;
++  if (!btn || btn.disabled) return;
+   const action = btn.dataset.action;
+   const id = btn.dataset.id;
+   if (action === "advance") {
+@@ -202,7 +455,10 @@
+   } else if (action === "detail") {
+     openDetail(id);
+   }
+-});
++}
++
++els.woTbody.addEventListener("click", handleActionClick);
++els.woCardList.addEventListener("click", handleActionClick);
+ 
+ els.createForm.addEventListener("submit", async (e) => {
+   e.preventDefault();
+@@ -220,23 +476,73 @@
+   if (sku) {
+     payload.parts_list.push({ sku, qty });
+   }
+-  const resp = await fetch("/api/v1/workorders", {
+-    method: "POST",
+-    headers: { "Content-Type": "application/json" },
+-    body: JSON.stringify(payload),
+-  });
+-  if (!resp.ok) {
+-    const err = await resp.json().catch(() => ({}));
+-    showBanner(`Create failed: ${err.message || resp.status}`);
++
++  const offlineOp = {
++    op_id: makeOpID("ui-create"),
++    type: "create_order",
++    payload,
++  };
++
++  if (!navigator.onLine) {
++    enqueueOfflineOp(offlineOp);
++    els.createForm.reset();
++    els.createModal.classList.add("hidden");
++    renderWorkOrders();
++    showBanner(`Offline: queued work order "${payload.title}" for replay.`);
+     return;
+   }
+-  const created = await resp.json();
+-  els.createForm.reset();
+-  els.createModal.classList.add("hidden");
+-  showBanner(`Created work order ${created.code}`);
+-  await Promise.all([fetchWorkOrders(), fetchInventory()]);
++
++  try {
++    const resp = await fetch("/api/v1/workorders", {
++      method: "POST",
++      headers: {
++        "Content-Type": "application/json",
++        "X-Client-Profile": getClientProfile(),
++      },
++      body: JSON.stringify(payload),
++    });
++    if (!resp.ok) {
++      const err = await resp.json().catch(() => ({}));
++      showBanner(`Create failed: ${err.message || resp.status}`);
++      return;
++    }
++    const created = await resp.json();
++    els.createForm.reset();
++    els.createModal.classList.add("hidden");
++    showBanner(`Created work order ${created.code}`);
++    await Promise.all([fetchWorkOrders(), fetchInventory()]);
++  } catch {
++    enqueueOfflineOp(offlineOp);
++    els.createForm.reset();
++    els.createModal.classList.add("hidden");
++    renderWorkOrders();
++    showBanner(`Network unavailable: queued work order "${payload.title}" for replay.`);
++  }
+ });
+ 
++let lastProfile = getClientProfile();
++window.addEventListener("resize", () => {
++  const nextProfile = getClientProfile();
++  if (nextProfile !== lastProfile) {
++    lastProfile = nextProfile;
++    if (navigator.onLine) {
++      fetchWorkOrders().catch(() => {});
++    }
++  }
++});
++
++window.addEventListener("offline", () => {
++  renderSyncBar();
++  showBanner("Connection lost: new work orders and status updates will be queued locally.");
++});
++
++window.addEventListener("online", () => {
++  renderSyncBar();
++  syncOfflineQueue();
++});
++
++renderSyncBar();
+ Promise.all([fetchWorkOrders(), fetchInventory()]).catch((err) => {
+-  showBanner(`Failed to load dashboard data: ${err.message}`);
++  renderWorkOrders();
++  showBanner(`Dashboard loaded with local cache (${err.message})`);
+ });
+diff -ruN a/web/index.html b/web/index.html
+--- a/web/index.html	2026-12-28 12:12:21.573679431 +0000
++++ b/web/index.html	2026-12-28 12:16:34.091517043 +0000
+@@ -3,18 +3,23 @@
+ <head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-  <title>FieldOps Hub — Work Orders & Spare-Parts Collaboration</title>
++  <title>FieldOps Hub — Cross-Device Work Orders & Inventory</title>
+   <link rel="stylesheet" href="/styles.css" />
+ </head>
+ <body>
+   <div class="app-shell">
+-    <aside class="sidebar" aria-label="Filters and Navigation">
+-      <div class="brand">
+-        <div class="brand-mark">FO</div>
+-        <div>
+-          <h1 class="brand-title">FieldOps Hub</h1>
+-          <p class="brand-sub">Industrial Dispatch Console</p>
++    <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
++
++    <aside id="sidebar-drawer" class="sidebar" aria-label="Filters and Navigation">
++      <div class="sidebar-top">
++        <div class="brand">
++          <div class="brand-mark">FO</div>
++          <div>
++            <h1 class="brand-title">FieldOps Hub</h1>
++            <p class="brand-sub">Industrial Dispatch Console</p>
++          </div>
+         </div>
++        <button id="btn-close-drawer" type="button" class="btn btn-drawer-close" aria-label="Close Filters">Close</button>
+       </div>
+ 
+       <section class="filter-section">
+@@ -52,14 +57,21 @@
+           <span class="stat-label">Server Seq</span>
+           <strong id="stat-seq">0</strong>
+         </div>
++        <div class="stat-box">
++          <span class="stat-label">Client Profile</span>
++          <strong id="stat-profile">desktop</strong>
++        </div>
+       </section>
+     </aside>
+ 
+     <main class="main-panel">
+       <header class="topbar">
+-        <div>
+-          <h2 class="page-heading">Field Work Orders</h2>
+-          <p class="page-subtitle">Manage maintenance tickets and regional spare-part reservations.</p>
++        <div class="topbar-title-group">
++          <button id="btn-open-drawer" type="button" class="btn btn-nav-toggle" aria-label="Open Filters Menu">Menu</button>
++          <div>
++            <h2 class="page-heading">Field Work Orders</h2>
++            <p class="page-subtitle">Manage maintenance tickets and regional spare-part reservations.</p>
++          </div>
+         </div>
+         <div class="topbar-actions">
+           <button id="btn-toggle-inventory" type="button" class="btn btn-secondary">Inventory Panel</button>
+@@ -67,6 +79,16 @@
+         </div>
+       </header>
+ 
++      <section id="offline-sync-bar" class="sync-bar" aria-label="Offline Sync Queue">
++        <div class="sync-meta">
++          <span id="network-indicator" class="net-pill net-online">Online</span>
++          <span id="pending-sync-status" role="status" aria-live="polite" aria-label="Pending Offline Operations">Pending Sync: 0</span>
++        </div>
++        <div class="sync-actions">
++          <button id="btn-sync-offline" type="button" class="btn btn-sync">Sync Offline Queue</button>
++        </div>
++      </section>
++
+       <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+ 
+       <section id="inventory-panel" class="card-panel hidden" aria-label="Spare Parts Inventory">
+@@ -74,22 +96,24 @@
+           <h3>Regional Spare-Parts Inventory</h3>
+           <button id="btn-close-inventory" type="button" class="btn btn-small">Close</button>
+         </div>
+-        <table class="inv-table">
+-          <thead>
+-            <tr>
+-              <th>SKU</th>
+-              <th>Part Name</th>
+-              <th>Hub</th>
+-              <th>Category</th>
+-              <th>Available</th>
+-              <th>Reserved</th>
+-            </tr>
+-          </thead>
+-          <tbody id="inventory-tbody"></tbody>
+-        </table>
++        <div class="inv-list-wrap">
++          <table class="inv-table">
++            <thead>
++              <tr>
++                <th>SKU</th>
++                <th>Part Name</th>
++                <th>Hub</th>
++                <th>Category</th>
++                <th>Available</th>
++                <th>Reserved</th>
++              </tr>
++            </thead>
++            <tbody id="inventory-tbody"></tbody>
++          </table>
++        </div>
+       </section>
+ 
+-      <section class="card-panel" aria-label="Work Order List">
++      <section class="card-panel desktop-table-section" aria-label="Work Order Table">
+         <div class="table-wrap">
+           <table class="wo-table">
+             <thead>
+@@ -109,6 +133,8 @@
+           </table>
+         </div>
+       </section>
++
++      <section id="wo-card-list" class="wo-card-grid" role="list" aria-label="Work Order Cards"></section>
+     </main>
+   </div>
+ 
+diff -ruN a/web/styles.css b/web/styles.css
+--- a/web/styles.css	2026-12-28 12:20:44.340799132 +0000
++++ b/web/styles.css	2026-12-28 12:17:01.854315705 +0000
+@@ -4,7 +4,7 @@
+   --sidebar-bg: #111827;
+   --sidebar-text: #e5e7eb;
+   --text: #111827;
+-  --muted: #6b7280;
++  --muted: #4b5563;
+   --border: #d8dee9;
+   --primary: #1d4ed8;
+   --primary-hover: #1e40af;
+@@ -16,29 +16,50 @@
+   box-sizing: border-box;
+ }
+ 
++html,
+ body {
+   margin: 0;
++  padding: 0;
++  max-width: 100%;
+   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+   background: var(--bg);
+   color: var(--text);
+ }
+ 
+-/* Legacy desktop-only fixed layout constraints */
+ .app-shell {
+-  display: flex;
++  display: grid;
++  grid-template-columns: 260px minmax(0, 1fr);
+   min-height: 100vh;
+-  min-width: 1280px;
++  width: 100%;
+ }
+ 
+ .sidebar {
+-  width: 260px;
+-  flex-shrink: 0;
+   background: var(--sidebar-bg);
+   color: var(--sidebar-text);
+   padding: 20px;
+   display: flex;
+   flex-direction: column;
+   gap: 20px;
++  min-width: 0;
++}
++
++.sidebar-top {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++}
++
++.btn-drawer-close,
++.btn-nav-toggle {
++  display: none;
++}
++
++.drawer-backdrop {
++  position: fixed;
++  inset: 0;
++  background: rgba(15, 23, 42, 0.55);
++  z-index: 35;
+ }
+ 
+ .brand {
+@@ -57,6 +78,7 @@
+   align-items: center;
+   justify-content: center;
+   font-weight: 700;
++  flex-shrink: 0;
+ }
+ 
+ .brand-title {
+@@ -80,11 +102,12 @@
+ 
+ .filter-section select {
+   width: 100%;
+-  padding: 8px 10px;
++  padding: 10px;
+   border-radius: 6px;
+   border: 1px solid #374151;
+   background: #1f2937;
+   color: #f9fafb;
++  font-size: 14px;
+ }
+ 
+ .sidebar-stats {
+@@ -108,15 +131,25 @@
+ }
+ 
+ .main-panel {
+-  flex: 1;
+-  padding: 18px 16px;
++  padding: 24px 28px;
++  min-width: 0;
++  width: 100%;
+ }
+ 
+ .topbar {
+   display: flex;
+   justify-content: space-between;
+   align-items: center;
+-  margin-bottom: 18px;
++  gap: 12px;
++  margin-bottom: 14px;
++  flex-wrap: wrap;
++}
++
++.topbar-title-group {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  min-width: 0;
+ }
+ 
+ .page-heading {
+@@ -133,17 +166,63 @@
+ .topbar-actions {
+   display: flex;
+   gap: 10px;
++  flex-wrap: wrap;
++}
++
++.sync-bar {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  gap: 12px;
++  flex-wrap: wrap;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  padding: 10px 14px;
++  margin-bottom: 14px;
++}
++
++.sync-meta {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-wrap: wrap;
++  font-size: 13px;
++  font-weight: 600;
++}
++
++.net-pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 3px 10px;
++  border-radius: 999px;
++  font-size: 12px;
++  font-weight: 700;
++}
++
++.net-online {
++  background: #dcfce7;
++  color: #166534;
++}
++
++.net-offline {
++  background: #fee2e2;
++  color: #991b1b;
+ }
+ 
+ .btn {
+   border: 1px solid var(--border);
+-  border-radius: 6px;
+-  padding: 8px 14px;
++  border-radius: 8px;
++  padding: 9px 14px;
+   font-size: 13px;
+   font-weight: 600;
+   cursor: pointer;
+   background: var(--surface);
+   color: var(--text);
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  line-height: 1.2;
+ }
+ 
+ .btn-primary {
+@@ -161,10 +240,16 @@
+   color: var(--text);
+ }
+ 
++.btn-sync {
++  background: var(--accent);
++  border-color: var(--accent);
++  color: #fff;
++}
++
+ .btn-small {
+-  padding: 4px 8px;
++  padding: 6px 10px;
+   font-size: 12px;
+-  height: 26px;
++  min-height: 32px;
+ }
+ 
+ .banner {
+@@ -172,9 +257,10 @@
+   border: 1px solid #7dd3fc;
+   color: #0c4a6e;
+   padding: 10px 14px;
+-  border-radius: 6px;
++  border-radius: 8px;
+   margin-bottom: 14px;
+   font-size: 13px;
++  word-break: break-word;
+ }
+ 
+ .hidden {
+@@ -185,14 +271,16 @@
+   background: var(--surface);
+   border: 1px solid var(--border);
+   border-radius: 10px;
+-  padding: 10px;
++  padding: 16px;
+   margin-bottom: 18px;
++  max-width: 100%;
+ }
+ 
+ .panel-header {
+   display: flex;
+   justify-content: space-between;
+   align-items: center;
++  gap: 10px;
+   margin-bottom: 12px;
+ }
+ 
+@@ -201,13 +289,13 @@
+   font-size: 16px;
+ }
+ 
+-.wo-table {
++.table-wrap,
++.inv-list-wrap {
+   width: 100%;
+-  min-width: 1120px;
+-  border-collapse: collapse;
+-  font-size: 13px;
++  overflow-x: auto;
+ }
+ 
++.wo-table,
+ .inv-table {
+   width: 100%;
+   border-collapse: collapse;
+@@ -231,18 +319,78 @@
+   color: var(--muted);
+ }
+ 
++.wo-card-grid {
++  display: none;
++}
++
++.wo-card {
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  padding: 14px;
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.wo-card-top {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  gap: 8px;
++  flex-wrap: wrap;
++}
++
++.wo-card-code {
++  font-weight: 700;
++  font-size: 14px;
++}
++
++.wo-card-title {
++  margin: 0;
++  font-size: 15px;
++  line-height: 1.35;
++  overflow-wrap: anywhere;
++}
++
++.wo-card-summary {
++  margin: 0;
++  font-size: 13px;
++  color: var(--muted);
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++.wo-card-meta {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px 12px;
++  font-size: 12px;
++  color: #374151;
++}
++
++.wo-card-actions {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 8px;
++  margin-top: 4px;
++}
++
+ .badge {
+   display: inline-block;
+-  padding: 2px 8px;
++  padding: 3px 9px;
+   border-radius: 999px;
+   font-size: 11px;
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ .badge-open { background: #e0f2fe; color: #0369a1; }
+ .badge-assigned { background: #fef3c7; color: #92400e; }
+ .badge-in_progress { background: #ede9fe; color: #5b21b6; }
+ .badge-completed { background: #dcfce7; color: #166534; }
++.badge-queued { background: #fee2e2; color: #991b1b; }
+ 
+ .prio-low { color: #475569; }
+ .prio-medium { color: #0369a1; font-weight: 600; }
+@@ -261,15 +409,18 @@
+   display: flex;
+   align-items: center;
+   justify-content: center;
+-  padding: 20px;
++  padding: 16px;
+   z-index: 50;
+ }
+ 
+ .modal-card {
+   background: #fff;
+-  width: 540px;
++  width: 100%;
++  max-width: 540px;
++  max-height: 92vh;
++  overflow-y: auto;
+   border-radius: 10px;
+-  padding: 20px;
++  padding: 18px;
+   box-shadow: 0 20px 45px rgba(0, 0, 0, 0.2);
+ }
+ 
+@@ -289,10 +440,11 @@
+ .form-row input,
+ .form-row select,
+ .form-row textarea {
+-  padding: 8px 10px;
++  width: 100%;
++  padding: 10px;
+   border: 1px solid #cbd5e1;
+   border-radius: 6px;
+-  font-size: 13px;
++  font-size: 14px;
+ }
+ 
+ .form-grid {
+@@ -311,6 +463,109 @@
+ .detail-body {
+   font-size: 13px;
+   line-height: 1.5;
+-  max-height: 60vh;
+-  overflow-y: auto;
++  overflow-wrap: anywhere;
++}
++
++/* Tablet breakpoint (<= 1024px) */
++@media (max-width: 1024px) {
++  .app-shell {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .sidebar {
++    position: fixed;
++    top: 0;
++    left: 0;
++    bottom: 0;
++    width: min(300px, 85vw);
++    z-index: 40;
++    transform: translateX(-105%);
++    transition: transform 0.2s ease;
++    overflow-y: auto;
++  }
++
++  .sidebar.drawer-open {
++    transform: translateX(0);
++  }
++
++  .btn-nav-toggle,
++  .btn-drawer-close {
++    display: inline-flex;
++  }
++
++  .btn-drawer-close {
++    background: #1f2937;
++    border-color: #374151;
++    color: #f9fafb;
++    min-height: 44px;
++  }
++
++  .main-panel {
++    padding: 16px;
++  }
++
++  .desktop-table-section {
++    display: none;
++  }
++
++  .wo-card-grid {
++    display: grid;
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++    gap: 12px;
++  }
++}
++
++/* Mobile breakpoint (<= 767px) */
++@media (max-width: 767px) {
++  .main-panel {
++    padding: 12px;
++  }
++
++  .page-heading {
++    font-size: 18px;
++  }
++
++  .page-subtitle {
++    display: none;
++  }
++
++  .topbar {
++    align-items: stretch;
++  }
++
++  .topbar-actions {
++    width: 100%;
++    display: grid;
++    grid-template-columns: 1fr 1fr;
++    gap: 8px;
++  }
++
++  .sync-bar {
++    flex-direction: column;
++    align-items: stretch;
++  }
++
++  .sync-actions .btn {
++    width: 100%;
++  }
++
++  .btn,
++  .btn-small {
++    min-height: 44px;
++    padding: 10px 12px;
++    font-size: 14px;
++  }
++
++  .wo-card-grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .form-grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .form-actions {
++    display: grid;
++    grid-template-columns: 1fr 1fr;
++  }
+ }

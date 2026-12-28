@@ -1,0 +1,147 @@
+{
+  "task_id": "22447",
+  "reward": 1,
+  "skip_ui": false,
+  "api_suite": {
+    "suite": "api_concurrency_durability_perf",
+    "reward": 1,
+    "passed_count": 11,
+    "total_count": 11,
+    "metrics": {
+      "go_test_race_seconds": 3.93,
+      "desktop_uncompressed_bytes": 151341,
+      "mobile_uncompressed_bytes": 18564,
+      "mobile_gzip_wire_bytes": 2935,
+      "mobile_vs_desktop_raw_ratio": 0.1227,
+      "concurrent_100_errors": 0,
+      "concurrent_100_p50_ms": 11.61,
+      "concurrent_100_p95_ms": 24.71,
+      "concurrent_100_p99_ms": 33.03
+    },
+    "checks": [
+      {
+        "name": "go_test_race_desktop_regression",
+        "passed": true,
+        "detail": "exit=0 (3.93s)"
+      },
+      {
+        "name": "build_all_binaries",
+        "passed": true,
+        "detail": "Built inventory-svc, order-svc, gateway-bff, wo-cli"
+      },
+      {
+        "name": "service_startup_and_health",
+        "passed": true,
+        "detail": "status=200 body={'dependencies': {'inventory': 'ok', 'order': 'ok'}, 'profile': 'desktop', 'service': 'gateway-bff', 'status': 'ok'}"
+      },
+      {
+        "name": "desktop_backward_compatibility",
+        "passed": true,
+        "detail": "items=48 bytes=151341 resolved='desktop' vary='X-Client-Profile, Accept-Encoding' missing=[] filter_ok=True"
+      },
+      {
+        "name": "profile_negotiation_precedence",
+        "passed": true,
+        "detail": "all 7 precedence/validation cases passed"
+      },
+      {
+        "name": "mobile_projection_and_gzip_sla",
+        "passed": true,
+        "detail": "raw=18564B (12.3% of desktop), gzip=2935B (limit 12288B), enc='gzip', errs=[]"
+      },
+      {
+        "name": "cli_profile_ndjson_and_binary",
+        "passed": true,
+        "detail": "ndjson_lines=48 cli_list_rc=0 cli_sync_rc=0 cli_replay_rc=0 errs=[]"
+      },
+      {
+        "name": "monotonic_cursor_delta_sync",
+        "passed": true,
+        "detail": "pages=4 seen=48 delta_ok=True empty_ok=True bad_params=(400,400) errs=[]"
+      },
+      {
+        "name": "offline_replay_idempotency_conflicts_and_concurrency",
+        "passed": true,
+        "detail": "validation=(400,400) seq_idem=True race_16x=True conflict_partial=True stock_reject=True"
+      },
+      {
+        "name": "restart_durability_and_post_restart_idempotency",
+        "passed": true,
+        "detail": "pre_seq=54 post_restart_new_seq=55 dup_status=duplicate p3=49->49"
+      },
+      {
+        "name": "concurrent_mixed_profile_p95_sla",
+        "passed": true,
+        "detail": "requests=100 errors=0 p50=11.61ms p95=24.71ms p99=33.03ms (SLA < 100ms)"
+      }
+    ]
+  },
+  "ui_suite": {
+    "suite": "playwright_cross_device_ui",
+    "reward": 1,
+    "passed_count": 4,
+    "total_count": 4,
+    "metrics": {
+      "desktop_1440_layout": {
+        "docScrollW": 1440,
+        "vw": 1440,
+        "visibleItemCount": 48
+      },
+      "tablet_768_layout": {
+        "docScrollW": 768,
+        "vw": 768,
+        "visibleItemCount": 49
+      },
+      "mobile_375_layout": {
+        "docScrollW": 375,
+        "vw": 375,
+        "visibleItemCount": 49,
+        "profileNegotiations": [
+          [
+            "mobile",
+            "mobile"
+          ],
+          [
+            "mobile",
+            "mobile"
+          ],
+          [
+            "mobile",
+            "mobile"
+          ]
+        ],
+        "minButtonHeight": 44
+      },
+      "offline_e2e": {
+        "pending_while_offline": 1,
+        "localStorage_persisted": true,
+        "replay_calls": 1,
+        "pending_after_sync": 0,
+        "persisted_on_server": true,
+        "persisted_in_ui": true
+      }
+    },
+    "checks": [
+      {
+        "name": "desktop_1440x900_workflow_and_layout",
+        "passed": true,
+        "detail": "scrollW=1440/1440 items=48 console_errs=[] oob=[]"
+      },
+      {
+        "name": "tablet_768x1024_responsive_geometry",
+        "passed": true,
+        "detail": "scrollW=768/768 items=49 oob=[] clipped=[] oobBtns=[]"
+      },
+      {
+        "name": "mobile_375x812_profile_geometry_and_touch",
+        "passed": true,
+        "detail": "profile=[('mobile', 'mobile')] scrollW=375/375 items=49 oob=[] clipped=[] smallBtns=[]"
+      },
+      {
+        "name": "mobile_offline_queue_and_real_replay_e2e",
+        "passed": true,
+        "detail": "pending_offline=1 ls=True replay_applied=True pending_after=0 server=True ui_reload=True"
+      }
+    ]
+  }
+}

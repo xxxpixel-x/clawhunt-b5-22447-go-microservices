@@ -1,0 +1,50 @@
+task_id: "22447"
+slug: "b5-cross-platform-go-microservices-fieldops"
+title: "B5 Cross-Platform Adaptation: Go Microservices FieldOps Hub"
+category: "cross-platform-adaptation"
+subcategory: "go-microservices-bff-web-cli"
+difficulty: "expert"
+language:
+  - go
+  - javascript
+  - html
+  - css
+runtime:
+  go_version: "1.22"
+  external_go_dependencies: 0
+  offline_build_capable: true
+  base_docker_image: "golang:1.22-bookworm"
+architecture:
+  services:
+    - name: inventory-svc
+      default_port: 18081
+      health_endpoint: "/healthz"
+    - name: order-svc
+      default_port: 18082
+      health_endpoint: "/healthz"
+    - name: gateway-bff
+      default_port: 18080
+      health_endpoint: "/api/v1/health"
+  clients:
+    - desktop-web (1440x900)
+    - tablet-web (768x1024)
+    - mobile-web (375x812)
+    - wo-cli (Go CLI)
+entrypoints:
+  start: "workspace/scripts/start_all.sh"
+  stop: "workspace/scripts/stop_all.sh"
+  regression_test: "cd workspace && go test -race ./..."
+  reference_solution: "solution/solve.sh"
+  verifier_full: "verifier/verify.sh"
+  verifier_headless_container: "verifier/verify.sh --skip-ui"
+timeouts:
+  agent_seconds: 3600
+  verifier_seconds: 300
+sla_targets:
+  desktop_uncompressed_min_bytes: 70000
+  mobile_uncompressed_max_ratio: 0.40
+  mobile_gzip_max_bytes: 12288
+  concurrent_100_p95_max_ms: 100
+  mobile_touch_min_height_px: 40
+license: "MIT"
+provenance_file: "RIGHTS_AND_PROVENANCE.md"

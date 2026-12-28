@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FieldOps Hub — Work Orders & Spare-Parts Collaboration</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Filters and Navigation">
+      <div class="brand">
+        <div class="brand-mark">FO</div>
+        <div>
+          <h1 class="brand-title">FieldOps Hub</h1>
+          <p class="brand-sub">Industrial Dispatch Console</p>
+        </div>
+      </div>
+
+      <section class="filter-section">
+        <h2>Regional Hub</h2>
+        <select id="hub-filter" aria-label="Filter by Hub">
+          <option value="">All Hubs</option>
+          <option value="north-grid">north-grid</option>
+          <option value="south-port">south-port</option>
+          <option value="east-valley">east-valley</option>
+          <option value="west-ridge">west-ridge</option>
+        </select>
+      </section>
+
+      <section class="filter-section">
+        <h2>Work Order Status</h2>
+        <select id="status-filter" aria-label="Filter by Status">
+          <option value="">All Statuses</option>
+          <option value="open">open</option>
+          <option value="assigned">assigned</option>
+          <option value="in_progress">in_progress</option>
+          <option value="completed">completed</option>
+        </select>
+      </section>
+
+      <section class="sidebar-stats" aria-label="Summary Metrics">
+        <div class="stat-box">
+          <span class="stat-label">Work Orders</span>
+          <strong id="stat-orders">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Inventory SKUs</span>
+          <strong id="stat-skus">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Server Seq</span>
+          <strong id="stat-seq">0</strong>
+        </div>
+      </section>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <div>
+          <h2 class="page-heading">Field Work Orders</h2>
+          <p class="page-subtitle">Manage maintenance tickets and regional spare-part reservations.</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-toggle-inventory" type="button" class="btn btn-secondary">Inventory Panel</button>
+          <button id="btn-open-create" type="button" class="btn btn-primary">New Work Order</button>
+        </div>
+      </header>
+
+      <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <section id="inventory-panel" class="card-panel hidden" aria-label="Spare Parts Inventory">
+        <div class="panel-header">
+          <h3>Regional Spare-Parts Inventory</h3>
+          <button id="btn-close-inventory" type="button" class="btn btn-small">Close</button>
+        </div>
+        <table class="inv-table">
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Part Name</th>
+              <th>Hub</th>
+              <th>Category</th>
+              <th>Available</th>
+              <th>Reserved</th>
+            </tr>
+          </thead>
+          <tbody id="inventory-tbody"></tbody>
+        </table>
+      </section>
+
+      <section class="card-panel" aria-label="Work Order List">
+        <div class="table-wrap">
+          <table class="wo-table">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Title</th>
+                <th>Hub</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Assignee</th>
+                <th>Parts</th>
+                <th>Ver / Seq</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="wo-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h3 id="create-modal-title">Create Work Order</h3>
+        <button id="btn-close-create" type="button" class="btn btn-small">Close</button>
+      </div>
+      <form id="create-wo-form">
+        <div class="form-row">
+          <label for="input-title">Title</label>
+          <input id="input-title" name="title" type="text" required placeholder="e.g. Cooling Pump Seal Inspection" />
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <label for="input-hub">Hub</label>
+            <select id="input-hub" name="hub">
+              <option value="north-grid">north-grid</option>
+              <option value="south-port">south-port</option>
+              <option value="east-valley">east-valley</option>
+              <option value="west-ridge">west-ridge</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="input-priority">Priority</label>
+            <select id="input-priority" name="priority">
+              <option value="low">low</option>
+              <option value="medium" selected>medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="input-assignee">Assignee</label>
+          <input id="input-assignee" name="assignee" type="text" value="Tech-Alex-01" />
+        </div>
+        <div class="form-row">
+          <label for="input-description">Description</label>
+          <textarea id="input-description" name="description" rows="3" placeholder="Maintenance procedure and diagnostics"></textarea>
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <label for="input-sku">Spare Part SKU (optional)</label>
+            <select id="input-sku" name="sku">
+              <option value="">None</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="input-qty">Part Qty</label>
+            <input id="input-qty" name="qty" type="number" min="1" max="20" value="1" />
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" id="btn-cancel-create" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Order</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h3 id="detail-modal-title">Work Order Details</h3>
+        <button id="btn-close-detail" type="button" class="btn btn-small">Close</button>
+      </div>
+      <div id="detail-body" class="detail-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

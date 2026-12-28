@@ -1,0 +1,113 @@
+{
+  "task_id": "22447",
+  "image": "b5-22447-test",
+  "cold_offline_builds": [
+    {
+      "build_number": 1,
+      "returncode": 0,
+      "elapsed_seconds": 37.25
+    },
+    {
+      "build_number": 2,
+      "returncode": 0,
+      "elapsed_seconds": 32.93
+    }
+  ],
+  "container_toolchain": {
+    "returncode": 0,
+    "output": "lrwxrwxrwx 1 root root 20 Dec 28 12:32 /usr/local/bin/go -> /usr/local/go/bin/go\ngo version go1.22.12 linux/amd64\ngo version go1.22.12 linux/amd64"
+  },
+  "container_baseline_offline": {
+    "reward": 0,
+    "passed_count": 3,
+    "total_count": 11,
+    "go_test_race_desktop_regression": true,
+    "elapsed_seconds": 38.52
+  },
+  "container_reference_offline": {
+    "reward": 1,
+    "passed_count": 11,
+    "total_count": 11,
+    "metrics": {
+      "go_test_race_seconds": 34.41,
+      "desktop_uncompressed_bytes": 151341,
+      "mobile_uncompressed_bytes": 18564,
+      "mobile_gzip_wire_bytes": 2935,
+      "mobile_vs_desktop_raw_ratio": 0.1227,
+      "concurrent_100_errors": 0,
+      "concurrent_100_p50_ms": 10.68,
+      "concurrent_100_p95_ms": 24.85,
+      "concurrent_100_p99_ms": 30.62
+    },
+    "elapsed_seconds": 39.87
+  },
+  "host_playwright_against_docker_container": {
+    "suite": "playwright_cross_device_ui",
+    "reward": 1,
+    "passed_count": 4,
+    "total_count": 4,
+    "metrics": {
+      "desktop_1440_layout": {
+        "docScrollW": 1440,
+        "vw": 1440,
+        "visibleItemCount": 48
+      },
+      "tablet_768_layout": {
+        "docScrollW": 768,
+        "vw": 768,
+        "visibleItemCount": 49
+      },
+      "mobile_375_layout": {
+        "docScrollW": 375,
+        "vw": 375,
+        "visibleItemCount": 49,
+        "profileNegotiations": [
+          [
+            "mobile",
+            "mobile"
+          ],
+          [
+            "mobile",
+            "mobile"
+          ],
+          [
+            "mobile",
+            "mobile"
+          ]
+        ],
+        "minButtonHeight": 44
+      },
+      "offline_e2e": {
+        "pending_while_offline": 1,
+        "localStorage_persisted": true,
+        "replay_calls": 1,
+        "pending_after_sync": 0,
+        "persisted_on_server": true,
+        "persisted_in_ui": true
+      }
+    },
+    "checks": [
+      {
+        "name": "desktop_1440x900_workflow_and_layout",
+        "passed": true,
+        "detail": "scrollW=1440/1440 items=48 console_errs=[] oob=[]"
+      },
+      {
+        "name": "tablet_768x1024_responsive_geometry",
+        "passed": true,
+        "detail": "scrollW=768/768 items=49 oob=[] clipped=[] oobBtns=[]"
+      },
+      {
+        "name": "mobile_375x812_profile_geometry_and_touch",
+        "passed": true,
+        "detail": "profile=[('mobile', 'mobile')] scrollW=375/375 items=49 oob=[] clipped=[] smallBtns=[]"
+      },
+      {
+        "name": "mobile_offline_queue_and_real_replay_e2e",
+        "passed": true,
+        "detail": "pending_offline=1 ls=True replay_applied=True pending_after=0 server=True ui_reload=True"
+      }
+    ]
+  },
+  "overall_pass": true
+}

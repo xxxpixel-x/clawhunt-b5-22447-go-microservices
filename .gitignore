@@ -1,0 +1,9 @@
+.bin/
+__pycache__/
+*.pyc
+*.wal
+*.snapshot.json
+.runtime/
+reward.txt
+results.json
+.DS_Store

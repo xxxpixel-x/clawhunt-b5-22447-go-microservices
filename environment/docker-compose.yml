@@ -1,0 +1,66 @@
+services:
+  inventory-svc:
+    build:
+      context: ..
+      dockerfile: environment/Dockerfile
+    command: ["/bin/bash", "-c", "cd /app/workspace && go build -buildvcs=false -o /tmp/inventory-svc ./cmd/inventory-svc && exec /tmp/inventory-svc"]
+    environment:
+      INVENTORY_PORT: "18081"
+      DATA_DIR: "/data"
+      SEED_INVENTORY_FILE: "/app/workspace/data/seed_inventory.json"
+    volumes:
+      - fieldops_data:/data
+    ports:
+      - "18081:18081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  order-svc:
+    build:
+      context: ..
+      dockerfile: environment/Dockerfile
+    command: ["/bin/bash", "-c", "cd /app/workspace && go build -buildvcs=false -o /tmp/order-svc ./cmd/order-svc && exec /tmp/order-svc"]
+    environment:
+      ORDER_PORT: "18082"
+      DATA_DIR: "/data"
+      SEED_WORKORDERS_FILE: "/app/workspace/data/seed_workorders.json"
+      INVENTORY_URL: "http://inventory-svc:18081"
+    volumes:
+      - fieldops_data:/data
+    ports:
+      - "18082:18082"
+    depends_on:
+      inventory-svc:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18082/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway-bff:
+    build:
+      context: ..
+      dockerfile: environment/Dockerfile
+    command: ["/bin/bash", "-c", "cd /app/workspace && go build -buildvcs=false -o /tmp/gateway-bff ./cmd/gateway-bff && exec /tmp/gateway-bff"]
+    environment:
+      GATEWAY_PORT: "18080"
+      ORDER_URL: "http://order-svc:18082"
+      INVENTORY_URL: "http://inventory-svc:18081"
+      WEB_DIR: "/app/workspace/web"
+    ports:
+      - "18080:18080"
+    depends_on:
+      order-svc:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18080/api/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  fieldops_data:

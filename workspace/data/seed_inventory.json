@@ -1,0 +1,402 @@
+[
+  {
+    "sku": "PART-001",
+    "name": "Ceramic Bearing Assembly Mk-2",
+    "category": "bearings",
+    "hub": "north-grid",
+    "available_qty": 37,
+    "reserved_qty": 3,
+    "unit_cost_cents": 1925,
+    "updated_at": "2026-06-01T11:00:00Z"
+  },
+  {
+    "sku": "PART-002",
+    "name": "Ceramic Relief Valve Mk-3",
+    "category": "valves",
+    "hub": "south-port",
+    "available_qty": 44,
+    "reserved_qty": 6,
+    "unit_cost_cents": 2350,
+    "updated_at": "2026-06-01T14:00:00Z"
+  },
+  {
+    "sku": "PART-003",
+    "name": "Ceramic Optical Probe Mk-4",
+    "category": "sensors",
+    "hub": "east-valley",
+    "available_qty": 51,
+    "reserved_qty": 1,
+    "unit_cost_cents": 2775,
+    "updated_at": "2026-06-01T17:00:00Z"
+  },
+  {
+    "sku": "PART-004",
+    "name": "Ceramic Thermal Relay Mk-1",
+    "category": "relays",
+    "hub": "west-ridge",
+    "available_qty": 58,
+    "reserved_qty": 4,
+    "unit_cost_cents": 3200,
+    "updated_at": "2026-06-01T20:00:00Z"
+  },
+  {
+    "sku": "PART-005",
+    "name": "Ceramic Gasket Kit Mk-2",
+    "category": "seals",
+    "hub": "north-grid",
+    "available_qty": 65,
+    "reserved_qty": 7,
+    "unit_cost_cents": 3625,
+    "updated_at": "2026-06-01T23:00:00Z"
+  },
+  {
+    "sku": "PART-006",
+    "name": "Titanium Impeller Core Mk-3",
+    "category": "pumps",
+    "hub": "south-port",
+    "available_qty": 72,
+    "reserved_qty": 2,
+    "unit_cost_cents": 4050,
+    "updated_at": "2026-06-02T02:00:00Z"
+  },
+  {
+    "sku": "PART-007",
+    "name": "Titanium Manifold Hose Mk-4",
+    "category": "hydraulics",
+    "hub": "east-valley",
+    "available_qty": 79,
+    "reserved_qty": 5,
+    "unit_cost_cents": 4475,
+    "updated_at": "2026-06-02T05:00:00Z"
+  },
+  {
+    "sku": "PART-008",
+    "name": "Titanium Servo Module Mk-1",
+    "category": "drives",
+    "hub": "west-ridge",
+    "available_qty": 86,
+    "reserved_qty": 0,
+    "unit_cost_cents": 4900,
+    "updated_at": "2026-06-02T08:00:00Z"
+  },
+  {
+    "sku": "PART-009",
+    "name": "Titanium Bearing Assembly Mk-2",
+    "category": "bearings",
+    "hub": "north-grid",
+    "available_qty": 93,
+    "reserved_qty": 3,
+    "unit_cost_cents": 5325,
+    "updated_at": "2026-06-02T11:00:00Z"
+  },
+  {
+    "sku": "PART-010",
+    "name": "Titanium Relief Valve Mk-3",
+    "category": "valves",
+    "hub": "south-port",
+    "available_qty": 100,
+    "reserved_qty": 6,
+    "unit_cost_cents": 5750,
+    "updated_at": "2026-06-02T14:00:00Z"
+  },
+  {
+    "sku": "PART-011",
+    "name": "Reinforced Optical Probe Mk-4",
+    "category": "sensors",
+    "hub": "east-valley",
+    "available_qty": 107,
+    "reserved_qty": 1,
+    "unit_cost_cents": 6175,
+    "updated_at": "2026-06-02T17:00:00Z"
+  },
+  {
+    "sku": "PART-012",
+    "name": "Reinforced Thermal Relay Mk-1",
+    "category": "relays",
+    "hub": "west-ridge",
+    "available_qty": 114,
+    "reserved_qty": 4,
+    "unit_cost_cents": 6600,
+    "updated_at": "2026-06-02T20:00:00Z"
+  },
+  {
+    "sku": "PART-013",
+    "name": "Reinforced Gasket Kit Mk-2",
+    "category": "seals",
+    "hub": "north-grid",
+    "available_qty": 36,
+    "reserved_qty": 7,
+    "unit_cost_cents": 7025,
+    "updated_at": "2026-06-02T23:00:00Z"
+  },
+  {
+    "sku": "PART-014",
+    "name": "Reinforced Impeller Core Mk-3",
+    "category": "pumps",
+    "hub": "south-port",
+    "available_qty": 43,
+    "reserved_qty": 2,
+    "unit_cost_cents": 7450,
+    "updated_at": "2026-06-03T02:00:00Z"
+  },
+  {
+    "sku": "PART-015",
+    "name": "Reinforced Manifold Hose Mk-4",
+    "category": "hydraulics",
+    "hub": "east-valley",
+    "available_qty": 50,
+    "reserved_qty": 5,
+    "unit_cost_cents": 7875,
+    "updated_at": "2026-06-03T05:00:00Z"
+  },
+  {
+    "sku": "PART-016",
+    "name": "Precision Servo Module Mk-1",
+    "category": "drives",
+    "hub": "west-ridge",
+    "available_qty": 57,
+    "reserved_qty": 0,
+    "unit_cost_cents": 8300,
+    "updated_at": "2026-06-03T08:00:00Z"
+  },
+  {
+    "sku": "PART-017",
+    "name": "Precision Bearing Assembly Mk-2",
+    "category": "bearings",
+    "hub": "north-grid",
+    "available_qty": 64,
+    "reserved_qty": 3,
+    "unit_cost_cents": 8725,
+    "updated_at": "2026-06-03T11:00:00Z"
+  },
+  {
+    "sku": "PART-018",
+    "name": "Precision Relief Valve Mk-3",
+    "category": "valves",
+    "hub": "south-port",
+    "available_qty": 71,
+    "reserved_qty": 6,
+    "unit_cost_cents": 9150,
+    "updated_at": "2026-06-03T14:00:00Z"
+  },
+  {
+    "sku": "PART-019",
+    "name": "Precision Optical Probe Mk-4",
+    "category": "sensors",
+    "hub": "east-valley",
+    "available_qty": 78,
+    "reserved_qty": 1,
+    "unit_cost_cents": 9575,
+    "updated_at": "2026-06-03T17:00:00Z"
+  },
+  {
+    "sku": "PART-020",
+    "name": "Precision Thermal Relay Mk-1",
+    "category": "relays",
+    "hub": "west-ridge",
+    "available_qty": 85,
+    "reserved_qty": 4,
+    "unit_cost_cents": 10000,
+    "updated_at": "2026-06-03T20:00:00Z"
+  },
+  {
+    "sku": "PART-021",
+    "name": "High-Temp Gasket Kit Mk-2",
+    "category": "seals",
+    "hub": "north-grid",
+    "available_qty": 92,
+    "reserved_qty": 7,
+    "unit_cost_cents": 10425,
+    "updated_at": "2026-06-03T23:00:00Z"
+  },
+  {
+    "sku": "PART-022",
+    "name": "High-Temp Impeller Core Mk-3",
+    "category": "pumps",
+    "hub": "south-port",
+    "available_qty": 99,
+    "reserved_qty": 2,
+    "unit_cost_cents": 10850,
+    "updated_at": "2026-06-04T02:00:00Z"
+  },
+  {
+    "sku": "PART-023",
+    "name": "High-Temp Manifold Hose Mk-4",
+    "category": "hydraulics",
+    "hub": "east-valley",
+    "available_qty": 106,
+    "reserved_qty": 5,
+    "unit_cost_cents": 11275,
+    "updated_at": "2026-06-04T05:00:00Z"
+  },
+  {
+    "sku": "PART-024",
+    "name": "High-Temp Servo Module Mk-1",
+    "category": "drives",
+    "hub": "west-ridge",
+    "available_qty": 113,
+    "reserved_qty": 0,
+    "unit_cost_cents": 11700,
+    "updated_at": "2026-06-04T08:00:00Z"
+  },
+  {
+    "sku": "PART-025",
+    "name": "High-Temp Bearing Assembly Mk-2",
+    "category": "bearings",
+    "hub": "north-grid",
+    "available_qty": 35,
+    "reserved_qty": 3,
+    "unit_cost_cents": 12125,
+    "updated_at": "2026-06-04T11:00:00Z"
+  },
+  {
+    "sku": "PART-026",
+    "name": "Cryo-Grade Relief Valve Mk-3",
+    "category": "valves",
+    "hub": "south-port",
+    "available_qty": 42,
+    "reserved_qty": 6,
+    "unit_cost_cents": 12550,
+    "updated_at": "2026-06-04T14:00:00Z"
+  },
+  {
+    "sku": "PART-027",
+    "name": "Cryo-Grade Optical Probe Mk-4",
+    "category": "sensors",
+    "hub": "east-valley",
+    "available_qty": 49,
+    "reserved_qty": 1,
+    "unit_cost_cents": 12975,
+    "updated_at": "2026-06-04T17:00:00Z"
+  },
+  {
+    "sku": "PART-028",
+    "name": "Cryo-Grade Thermal Relay Mk-1",
+    "category": "relays",
+    "hub": "west-ridge",
+    "available_qty": 56,
+    "reserved_qty": 4,
+    "unit_cost_cents": 13400,
+    "updated_at": "2026-06-04T20:00:00Z"
+  },
+  {
+    "sku": "PART-029",
+    "name": "Cryo-Grade Gasket Kit Mk-2",
+    "category": "seals",
+    "hub": "north-grid",
+    "available_qty": 63,
+    "reserved_qty": 7,
+    "unit_cost_cents": 13825,
+    "updated_at": "2026-06-04T23:00:00Z"
+  },
+  {
+    "sku": "PART-030",
+    "name": "Cryo-Grade Impeller Core Mk-3",
+    "category": "pumps",
+    "hub": "south-port",
+    "available_qty": 70,
+    "reserved_qty": 2,
+    "unit_cost_cents": 14250,
+    "updated_at": "2026-06-05T02:00:00Z"
+  },
+  {
+    "sku": "PART-031",
+    "name": "Flanged Manifold Hose Mk-4",
+    "category": "hydraulics",
+    "hub": "east-valley",
+    "available_qty": 77,
+    "reserved_qty": 5,
+    "unit_cost_cents": 14675,
+    "updated_at": "2026-06-05T05:00:00Z"
+  },
+  {
+    "sku": "PART-032",
+    "name": "Flanged Servo Module Mk-1",
+    "category": "drives",
+    "hub": "west-ridge",
+    "available_qty": 84,
+    "reserved_qty": 0,
+    "unit_cost_cents": 15100,
+    "updated_at": "2026-06-05T08:00:00Z"
+  },
+  {
+    "sku": "PART-033",
+    "name": "Flanged Bearing Assembly Mk-2",
+    "category": "bearings",
+    "hub": "north-grid",
+    "available_qty": 91,
+    "reserved_qty": 3,
+    "unit_cost_cents": 15525,
+    "updated_at": "2026-06-05T11:00:00Z"
+  },
+  {
+    "sku": "PART-034",
+    "name": "Flanged Relief Valve Mk-3",
+    "category": "valves",
+    "hub": "south-port",
+    "available_qty": 98,
+    "reserved_qty": 6,
+    "unit_cost_cents": 15950,
+    "updated_at": "2026-06-05T14:00:00Z"
+  },
+  {
+    "sku": "PART-035",
+    "name": "Flanged Optical Probe Mk-4",
+    "category": "sensors",
+    "hub": "east-valley",
+    "available_qty": 105,
+    "reserved_qty": 1,
+    "unit_cost_cents": 16375,
+    "updated_at": "2026-06-05T17:00:00Z"
+  },
+  {
+    "sku": "PART-036",
+    "name": "Sealed Thermal Relay Mk-1",
+    "category": "relays",
+    "hub": "west-ridge",
+    "available_qty": 112,
+    "reserved_qty": 4,
+    "unit_cost_cents": 16800,
+    "updated_at": "2026-06-05T20:00:00Z"
+  },
+  {
+    "sku": "PART-037",
+    "name": "Sealed Gasket Kit Mk-2",
+    "category": "seals",
+    "hub": "north-grid",
+    "available_qty": 34,
+    "reserved_qty": 7,
+    "unit_cost_cents": 17225,
+    "updated_at": "2026-06-05T23:00:00Z"
+  },
+  {
+    "sku": "PART-038",
+    "name": "Sealed Impeller Core Mk-3",
+    "category": "pumps",
+    "hub": "south-port",
+    "available_qty": 41,
+    "reserved_qty": 2,
+    "unit_cost_cents": 17650,
+    "updated_at": "2026-06-06T02:00:00Z"
+  },
+  {
+    "sku": "PART-039",
+    "name": "Sealed Manifold Hose Mk-4",
+    "category": "hydraulics",
+    "hub": "east-valley",
+    "available_qty": 48,
+    "reserved_qty": 5,
+    "unit_cost_cents": 18075,
+    "updated_at": "2026-06-06T05:00:00Z"
+  },
+  {
+    "sku": "PART-040",
+    "name": "Sealed Servo Module Mk-1",
+    "category": "drives",
+    "hub": "west-ridge",
+    "available_qty": 55,
+    "reserved_qty": 0,
+    "unit_cost_cents": 18500,
+    "updated_at": "2026-06-06T08:00:00Z"
+  }
+]
